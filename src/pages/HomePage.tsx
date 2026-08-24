@@ -58,9 +58,9 @@ export const HomePage: React.FC<HomePageProps> = ({
           
           {/* Hero Left/Main Content */}
           <div className="lg:col-span-7 text-left space-y-6">
-            <div className="inline-flex items-center gap-2 bg-blue-500/30 border border-blue-400/30 px-3.5 py-1.5 rounded-full text-blue-100 text-xs sm:text-sm font-bold">
+            <div className="inline-flex items-center gap-2 bg-blue-500/30 border border-[#feefdb] px-3.5 py-1.5 rounded-full text-blue-100 text-xs sm:text-sm font-bold">
               <Sparkles className="w-4 h-4 text-blue-300" />
-              <span>Jamal College of Sciences, Mayar, Dir Lower</span>
+              <span style={{ borderColor: '#feefdb' }}>Jamal College of Sciences, Mayar, Dir Lower</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-white leading-tight tracking-tight">

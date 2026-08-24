@@ -84,13 +84,24 @@ export async function initializeSeedData() {
   // 1. admin.json
   const adminFile = path.join(DATA_DIR, 'admin.json');
   if (!fs.existsSync(adminFile)) {
-    const defaultPasswordHash = await bcrypt.hash('jamal', 10);
+    const defaultPasswordHash = await bcrypt.hash('jcsmayar', 10);
     writeJsonFile('admin.json', {
-      username: 'jamal',
+      username: 'jcsmayar',
       passwordHash: defaultPasswordHash,
       jwtSecret: 'jcs_mayar_secret_token_key_2026_dir_lower'
     });
-    console.log('[Seed] Created default admin credentials for username: jamal');
+    console.log('[Seed] Created default admin credentials for username: jcsmayar');
+  } else {
+    const currentAdmin = readJsonFile<{ username: string; passwordHash: string }>('admin.json', { username: '', passwordHash: '' });
+    if (currentAdmin.username === 'jamal') {
+      const newHash = await bcrypt.hash('jcsmayar', 10);
+      writeJsonFile('admin.json', {
+        ...currentAdmin,
+        username: 'jcsmayar',
+        passwordHash: newHash
+      });
+      console.log('[Seed] Updated legacy admin username to jcsmayar');
+    }
   }
 
   // 2. college.json

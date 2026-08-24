@@ -275,9 +275,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const handleDeleteTeacher = async (id: string) => {
     if (!confirm('Are you sure you want to delete this teacher?')) return;
     const res = await adminDeleteTeacher(id);
-    if (res.success) {
-      showFeedback('success', 'Teacher deleted.');
+    if (res?.success) {
+      setFaculty(prev => prev.filter(t => String(t.id).trim() !== String(id).trim()));
+      showFeedback('success', res.message || 'Teacher deleted successfully.');
       loadAllData();
+    } else {
+      showFeedback('error', res?.message || 'Failed to delete teacher!');
     }
   };
 
@@ -339,9 +342,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const handleDeleteProgram = async (id: string) => {
     if (!confirm('Are you sure you want to delete this program?')) return;
     const res = await adminDeleteProgram(id);
-    if (res.success) {
-      showFeedback('success', 'Program deleted.');
+    if (res?.success) {
+      setPrograms(prev => prev.filter(p => String(p.id).trim() !== String(id).trim()));
+      showFeedback('success', res.message || 'Program deleted successfully.');
       loadAllData();
+    } else {
+      showFeedback('error', res?.message || 'Failed to delete program!');
     }
   };
 
@@ -411,10 +417,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   };
 
   const handleDeleteNotification = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this notification?')) return;
     const res = await adminDeleteNotification(id);
-    if (res.success) {
-      showFeedback('success', 'Notification deleted.');
+    if (res?.success) {
+      setNotifications(prev => prev.filter(n => String(n.id).trim() !== String(id).trim()));
+      showFeedback('success', res.message || 'Notification deleted successfully.');
       loadAllData();
+    } else {
+      showFeedback('error', res?.message || 'Failed to delete notification!');
     }
   };
 
@@ -450,10 +460,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   };
 
   const handleDeleteGalleryItem = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this gallery item?')) return;
     const res = await adminDeleteGalleryItem(id);
-    if (res.success) {
-      showFeedback('success', 'Gallery item deleted.');
+    if (res?.success) {
+      setGallery(prev => prev.filter(g => String(g.id).trim() !== String(id).trim()));
+      showFeedback('success', res.message || 'Gallery item deleted successfully.');
       loadAllData();
+    } else {
+      showFeedback('error', res?.message || 'Failed to delete gallery item!');
     }
   };
 
@@ -519,10 +533,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   };
 
   const handleDeleteCarouselSlide = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this carousel slide?')) return;
     const res = await adminDeleteCarouselSlide(id);
-    if (res.success) {
-      showFeedback('success', 'Slide deleted.');
+    if (res?.success) {
+      setCarousel(prev => prev.filter(s => String(s.id).trim() !== String(id).trim()));
+      showFeedback('success', res.message || 'Slide deleted successfully.');
       loadAllData();
+    } else {
+      showFeedback('error', res?.message || 'Failed to delete carousel slide!');
     }
   };
 

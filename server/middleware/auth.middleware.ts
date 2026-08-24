@@ -14,7 +14,7 @@ export function requireAdminAuth(req: AuthenticatedRequest, res: Response, next:
 
   const token = authHeader.split(' ')[1];
   const adminData = readJsonFile<{ username: string; passwordHash: string; jwtSecret: string }>('admin.json', {
-    username: 'jamal',
+    username: 'jcsmayar',
     passwordHash: '',
     jwtSecret: 'jcs_mayar_secret_token_key_2026_dir_lower'
   });

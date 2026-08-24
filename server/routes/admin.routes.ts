@@ -159,16 +159,17 @@ router.put('/faculty/:id', (req: AuthenticatedRequest, res: Response) => {
 // DELETE /api/admin/faculty/:id
 router.delete('/faculty/:id', (req: AuthenticatedRequest, res: Response) => {
   const { id } = req.params;
+  const targetId = String(id).trim();
   const faculty = readJsonFile<Teacher[]>('faculty.json', []);
-  const filtered = faculty.filter(t => t.id !== id);
+  const filtered = faculty.filter(t => String(t.id).trim() !== targetId);
 
   if (filtered.length === faculty.length) {
-    return res.status(404).json({ success: false, message: 'ٹیچر نہیں ملا!' });
+    return res.status(404).json({ success: false, message: 'ٹیچر نہیں ملا! (Teacher not found)' });
   }
 
   const saved = writeJsonFile('faculty.json', filtered);
   if (!saved) {
-    return res.status(500).json({ success: false, message: 'محفوظ کرنے میں ناکامی!' });
+    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
   }
 
   return res.json({ success: true, message: 'ٹیچر کامیابی سے حذف کر دیا گیا۔ (Teacher deleted)' });
@@ -235,10 +236,19 @@ router.put('/programs/:id', (req: AuthenticatedRequest, res: Response) => {
 // DELETE /api/admin/programs/:id
 router.delete('/programs/:id', (req: AuthenticatedRequest, res: Response) => {
   const { id } = req.params;
+  const targetId = String(id).trim();
   const programs = readJsonFile<Program[]>('programs.json', []);
-  const filtered = programs.filter(p => p.id !== id);
+  const filtered = programs.filter(p => String(p.id).trim() !== targetId);
 
-  writeJsonFile('programs.json', filtered);
+  if (filtered.length === programs.length) {
+    return res.status(404).json({ success: false, message: 'پروگرام نہیں ملا! (Program not found)' });
+  }
+
+  const saved = writeJsonFile('programs.json', filtered);
+  if (!saved) {
+    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
+  }
+
   return res.json({ success: true, message: 'پروگرام حذف کر دیا گیا۔ (Program deleted)' });
 });
 
@@ -511,11 +521,20 @@ router.put('/notifications/:id', (req: AuthenticatedRequest, res: Response) => {
 // DELETE /api/admin/notifications/:id
 router.delete('/notifications/:id', (req: AuthenticatedRequest, res: Response) => {
   const { id } = req.params;
+  const targetId = String(id).trim();
   const notifications = readJsonFile<NotificationItem[]>('notifications.json', []);
-  const filtered = notifications.filter(n => n.id !== id);
+  const filtered = notifications.filter(n => String(n.id).trim() !== targetId);
 
-  writeJsonFile('notifications.json', filtered);
-  return res.json({ success: true, message: 'نوٹیفکیشن حذف کر دیا گیا۔' });
+  if (filtered.length === notifications.length) {
+    return res.status(404).json({ success: false, message: 'نوٹیفکیشن نہیں ملا! (Notification not found)' });
+  }
+
+  const saved = writeJsonFile('notifications.json', filtered);
+  if (!saved) {
+    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
+  }
+
+  return res.json({ success: true, message: 'نوٹیفکیشن حذف کر دیا گیا۔ (Notification deleted)' });
 });
 
 
@@ -580,11 +599,20 @@ router.put('/gallery/:id', (req: AuthenticatedRequest, res: Response) => {
 // DELETE /api/admin/gallery/:id
 router.delete('/gallery/:id', (req: AuthenticatedRequest, res: Response) => {
   const { id } = req.params;
+  const targetId = String(id).trim();
   const gallery = readJsonFile<GalleryItem[]>('gallery.json', []);
-  const filtered = gallery.filter(g => g.id !== id);
+  const filtered = gallery.filter(g => String(g.id).trim() !== targetId);
 
-  writeJsonFile('gallery.json', filtered);
-  return res.json({ success: true, message: 'گیلری سے ائٹم حذف ہو گیا۔' });
+  if (filtered.length === gallery.length) {
+    return res.status(404).json({ success: false, message: 'گیلری کا ائٹم نہیں ملا! (Gallery item not found)' });
+  }
+
+  const saved = writeJsonFile('gallery.json', filtered);
+  if (!saved) {
+    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
+  }
+
+  return res.json({ success: true, message: 'گیلری سے ائٹم حذف ہو گیا۔ (Gallery item deleted)' });
 });
 
 
@@ -699,11 +727,20 @@ router.put('/carousel/:id', (req: AuthenticatedRequest, res: Response) => {
 // DELETE /api/admin/carousel/:id
 router.delete('/carousel/:id', (req: AuthenticatedRequest, res: Response) => {
   const { id } = req.params;
+  const targetId = String(id).trim();
   const slides = readJsonFile<CarouselSlide[]>('carousel.json', []);
-  const filtered = slides.filter(s => s.id !== id);
+  const filtered = slides.filter(s => String(s.id).trim() !== targetId);
 
-  writeJsonFile('carousel.json', filtered);
-  return res.json({ success: true, message: 'سلائیڈ کامیابی سے حذف کر دی گئی۔' });
+  if (filtered.length === slides.length) {
+    return res.status(404).json({ success: false, message: 'سلائیڈ نہیں ملی! (Slide not found)' });
+  }
+
+  const saved = writeJsonFile('carousel.json', filtered);
+  if (!saved) {
+    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
+  }
+
+  return res.json({ success: true, message: 'سلائیڈ کامیابی سے حذف کر دی گئی۔ (Slide deleted)' });
 });
 
 export default router;

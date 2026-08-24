@@ -23,7 +23,7 @@ router.post('/login', async (req: Request, res: Response) => {
   }
 
   const adminData = readJsonFile<AdminJson>('admin.json', {
-    username: 'jamal',
+    username: 'jcsmayar',
     passwordHash: '',
     jwtSecret: 'jcs_mayar_secret_token_key_2026_dir_lower'
   });

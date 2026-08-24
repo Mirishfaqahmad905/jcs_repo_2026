@@ -126,12 +126,13 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Desktop Navigation Links */}
         <nav className="hidden lg:flex items-center gap-1 xl:gap-2">
-          {navItems.map((item) => {
+          {navItems.map((item, idx) => {
             const isActive = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 onClick={() => handleNavClick(item.id)}
+                style={idx === 4 ? { color: '#6c4545' } : undefined}
                 className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
                   isActive
                     ? 'bg-blue-900 text-white shadow-sm font-bold'
