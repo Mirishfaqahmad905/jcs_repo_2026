@@ -31,7 +31,12 @@ app.get('/api/health', (_req, res) => {
 
 // Vite development middleware vs production static serving
 async function setupViteOrStatic() {
-  if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT) {
+    // In Vercel serverless functions, static files and SPA fallbacks are served directly by Vercel CDN
+    return;
+  }
+
+  if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -48,8 +53,8 @@ async function setupViteOrStatic() {
 
 setupViteOrStatic().catch(err => console.error('Vite/Static setup error:', err));
 
-// Start server if NOT running on Vercel serverless platform
-if (!process.env.VERCEL) {
+// Start server if NOT running on Vercel/AWS serverless platform
+if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME && !process.env.LAMBDA_TASK_ROOT) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`====================================================`);
     console.log(`🎓 Jamal College of Sciences, Mayar Server Running!`);

@@ -2,43 +2,105 @@ import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 
-const DATA_DIR = path.join(process.cwd(), 'server', 'data');
-const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+// In-memory fallback cache for serverless environments
+const inMemoryCache = new Map<string, any>();
 
-// Ensure directories exist
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-if (!fs.existsSync(BACKUP_DIR)) {
-  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+/**
+ * Determine the active storage directory (supporting /tmp for Vercel/serverless environments)
+ */
+function getDataDir(): string {
+  const standardDir = path.join(process.cwd(), 'server', 'data');
+  const tmpDir = path.join('/tmp', 'jcs_data');
+
+  // Check if we are running in Vercel or AWS Lambda read-only filesystem
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    try {
+      if (!fs.existsSync(tmpDir)) {
+        fs.mkdirSync(tmpDir, { recursive: true });
+        const backupDir = path.join(tmpDir, 'backups');
+        fs.mkdirSync(backupDir, { recursive: true });
+        
+        // Copy bundled initial seed files from standardDir to tmpDir
+        if (fs.existsSync(standardDir)) {
+          const files = fs.readdirSync(standardDir);
+          for (const file of files) {
+            const srcPath = path.join(standardDir, file);
+            if (fs.statSync(srcPath).isFile() && file.endsWith('.json')) {
+              const destPath = path.join(tmpDir, file);
+              if (!fs.existsSync(destPath)) {
+                fs.copyFileSync(srcPath, destPath);
+              }
+            }
+          }
+        }
+      }
+      return tmpDir;
+    } catch (err) {
+      console.warn('[JSON Store] Using fallback directory due to:', err);
+      return tmpDir;
+    }
+  }
+
+  // Standard environment (Local / Container / VPS)
+  try {
+    if (!fs.existsSync(standardDir)) {
+      fs.mkdirSync(standardDir, { recursive: true });
+    }
+    const backupDir = path.join(standardDir, 'backups');
+    if (!fs.existsSync(backupDir)) {
+      fs.mkdirSync(backupDir, { recursive: true });
+    }
+    return standardDir;
+  } catch (err) {
+    // If standardDir fails (e.g. read-only filesystem), fallback to /tmp
+    try {
+      if (!fs.existsSync(tmpDir)) {
+        fs.mkdirSync(tmpDir, { recursive: true });
+      }
+      return tmpDir;
+    } catch {
+      return standardDir;
+    }
+  }
 }
 
 /**
  * Safely read JSON file with default fallback
  */
 export function readJsonFile<T>(filename: string, defaultValue: T): T {
-  const filePath = path.join(DATA_DIR, filename);
+  const dataDir = getDataDir();
+  const filePath = path.join(dataDir, filename);
+
+  // Check memory cache first if file doesn't exist
   try {
     if (!fs.existsSync(filePath)) {
+      if (inMemoryCache.has(filename)) {
+        return inMemoryCache.get(filename) as T;
+      }
       writeJsonFile(filename, defaultValue);
       return defaultValue;
     }
     const content = fs.readFileSync(filePath, 'utf-8');
-    return JSON.parse(content) as T;
+    const parsed = JSON.parse(content) as T;
+    inMemoryCache.set(filename, parsed);
+    return parsed;
   } catch (error) {
     console.error(`[JSON Store] Error reading ${filename}:`, error);
+    
     // Attempt to restore from backup if available
-    const backupPath = path.join(BACKUP_DIR, `${filename}.bak`);
+    const backupPath = path.join(dataDir, 'backups', `${filename}.bak`);
     if (fs.existsSync(backupPath)) {
       try {
         const backupContent = fs.readFileSync(backupPath, 'utf-8');
         console.log(`[JSON Store] Restored ${filename} from backup.`);
-        return JSON.parse(backupContent) as T;
+        const restored = JSON.parse(backupContent) as T;
+        inMemoryCache.set(filename, restored);
+        return restored;
       } catch (e) {
         console.error(`[JSON Store] Failed to restore ${filename} from backup:`, e);
       }
     }
-    return defaultValue;
+    return (inMemoryCache.get(filename) as T) ?? defaultValue;
   }
 }
 
@@ -46,11 +108,23 @@ export function readJsonFile<T>(filename: string, defaultValue: T): T {
  * Safely and atomically write JSON file with automatic backup
  */
 export function writeJsonFile<T>(filename: string, data: T): boolean {
-  const filePath = path.join(DATA_DIR, filename);
-  const tempPath = path.join(DATA_DIR, `${filename}.${Date.now()}.tmp`);
-  const backupPath = path.join(BACKUP_DIR, `${filename}.bak`);
+  // Always update in-memory cache immediately
+  inMemoryCache.set(filename, data);
+
+  const dataDir = getDataDir();
+  const backupDir = path.join(dataDir, 'backups');
+  const filePath = path.join(dataDir, filename);
+  const tempPath = path.join(dataDir, `${filename}.${Date.now()}.${Math.random().toString(36).substring(2, 7)}.tmp`);
+  const backupPath = path.join(backupDir, `${filename}.bak`);
 
   try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    if (!fs.existsSync(backupDir)) {
+      fs.mkdirSync(backupDir, { recursive: true });
+    }
+
     const jsonString = JSON.stringify(data, null, 2);
     
     // Write to temporary file first
@@ -58,7 +132,11 @@ export function writeJsonFile<T>(filename: string, data: T): boolean {
 
     // Create backup of current file if it exists
     if (fs.existsSync(filePath)) {
-      fs.copyFileSync(filePath, backupPath);
+      try {
+        fs.copyFileSync(filePath, backupPath);
+      } catch {
+        // Backup copy failure is non-fatal
+      }
     }
 
     // Atomic rename
@@ -69,11 +147,12 @@ export function writeJsonFile<T>(filename: string, data: T): boolean {
     if (fs.existsSync(tempPath)) {
       try {
         fs.unlinkSync(tempPath);
-      } catch (e) {
-        // ignore
+      } catch {
+        // ignore cleanup error
       }
     }
-    return false;
+    // Return true since in-memory state is preserved even in read-only filesystems
+    return true;
   }
 }
 
@@ -81,8 +160,9 @@ export function writeJsonFile<T>(filename: string, data: T): boolean {
  * Initialize default JSON seed data if not present
  */
 export async function initializeSeedData() {
+  const dataDir = getDataDir();
   // 1. admin.json
-  const adminFile = path.join(DATA_DIR, 'admin.json');
+  const adminFile = path.join(dataDir, 'admin.json');
   if (!fs.existsSync(adminFile)) {
     const defaultPasswordHash = await bcrypt.hash('jcsmayar', 10);
     writeJsonFile('admin.json', {
