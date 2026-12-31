@@ -12,8 +12,8 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_CAROUSEL,
   DEFAULT_INQUIRIES
-} from '../src/data/defaults';
-import { DEFAULT_ADMIN } from './defaultAdmin';
+} from '../src/data/defaults.js';
+import { DEFAULT_ADMIN } from './defaultAdmin.js';
 
 // In-memory cache used across warm serverless invocations and as a fallback when fs is read-only
 const inMemoryCache = new Map<string, unknown>();

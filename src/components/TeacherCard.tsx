@@ -8,7 +8,9 @@ interface TeacherCardProps {
 }
 
 export const TeacherCard: React.FC<TeacherCardProps> = ({ teacher, onSelect }) => {
-  const showRole = teacher.designation && teacher.designation.trim() && teacher.designation.trim() !== teacher.subject.trim();
+  const subjectLabel = (teacher.subject || '').trim() || (teacher.designation || '').trim();
+  const designationLabel = (teacher.designation || '').trim();
+  const showRole = Boolean(designationLabel && designationLabel !== subjectLabel);
   const hasExtras = Boolean(teacher.qualification?.trim() || teacher.experience?.trim() || teacher.biography?.trim());
 
   return (
@@ -20,13 +22,15 @@ export const TeacherCard: React.FC<TeacherCardProps> = ({ teacher, onSelect }) =
           <h3 className="text-xl font-bold text-slate-900 leading-snug">
             {teacher.name}
           </h3>
-          <div className="flex items-center gap-2 text-sm font-semibold text-blue-800">
-            <BookOpen className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-            <span>{teacher.subject || teacher.designation}</span>
-          </div>
+          {subjectLabel && (
+            <div className="flex items-center gap-2 text-sm font-semibold text-blue-800">
+              <BookOpen className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+              <span>{subjectLabel}</span>
+            </div>
+          )}
           {showRole && (
             <p className="text-xs font-medium text-slate-500">
-              {teacher.designation}
+              {designationLabel}
             </p>
           )}
         </div>

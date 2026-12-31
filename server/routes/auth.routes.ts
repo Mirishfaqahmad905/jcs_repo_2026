@@ -1,9 +1,12 @@
-import { Router, Request, Response } from 'express';
+import { Router } from 'express';
+import type { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { readJsonFile, writeJsonFile } from '../dataStore';
-import { DEFAULT_ADMIN, AdminConfig } from '../defaultAdmin';
-import { requireAdminAuth, AuthenticatedRequest } from '../middleware/auth.middleware';
+import { readJsonFile, writeJsonFile } from '../dataStore.js';
+import { DEFAULT_ADMIN } from '../defaultAdmin.js';
+import type { AdminConfig } from '../defaultAdmin.js';
+import { requireAdminAuth } from '../middleware/auth.middleware.js';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 const router = Router();
 

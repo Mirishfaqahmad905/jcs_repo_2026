@@ -63,12 +63,26 @@ export async function fetchCollegeInfo() {
   return { success: true, data: DEFAULT_COLLEGE };
 }
 
+function normalizeFacultyList(list: Teacher[]): Teacher[] {
+  return list.map((member) => {
+    if (member.subject && member.subject.trim()) {
+      return member;
+    }
+    const fallback = DEFAULT_FACULTY.find(
+      (d) =>
+        d.id === member.id ||
+        d.name.trim().toLowerCase() === (member.name || '').trim().toLowerCase()
+    );
+    return fallback ? { ...member, subject: fallback.subject } : member;
+  });
+}
+
 export async function fetchFaculty(): Promise<Teacher[]> {
   try {
     const res = await fetch(`${API_BASE}/faculty`, { cache: 'no-store' });
     const json = await safeJson(res);
     if (res.ok && json?.success) {
-      return nonEmptyArray<Teacher>(json.data, DEFAULT_FACULTY);
+      return normalizeFacultyList(nonEmptyArray<Teacher>(json.data, DEFAULT_FACULTY));
     }
   } catch {
     // Fallback below

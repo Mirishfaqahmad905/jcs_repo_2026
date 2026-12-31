@@ -1,4 +1,4 @@
-import {
+import type {
   Teacher,
   Program,
   AdmissionInfo,
@@ -10,7 +10,7 @@ import {
   CollegeInfo,
   CarouselSlide,
   InquiryItem
-} from '../types';
+} from '../types.js';
 
 export const DEFAULT_COLLEGE: CollegeInfo = {
   name: 'Jamal College of Sciences, Mayar',

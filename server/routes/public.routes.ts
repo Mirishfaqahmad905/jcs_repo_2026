@@ -1,6 +1,7 @@
-import { Router, Request, Response } from 'express';
-import { readJsonFile, writeJsonFile } from '../dataStore';
-import {
+import { Router } from 'express';
+import type { Request, Response } from 'express';
+import { readJsonFile, writeJsonFile } from '../dataStore.js';
+import type {
   Teacher,
   Program,
   AdmissionInfo,
@@ -10,7 +11,7 @@ import {
   GalleryItem,
   CollegeSettings,
   CarouselSlide
-} from '../../src/types';
+} from '../../src/types.js';
 import {
   DEFAULT_COLLEGE,
   DEFAULT_FACULTY,
@@ -22,7 +23,7 @@ import {
   DEFAULT_GALLERY,
   DEFAULT_SETTINGS,
   DEFAULT_CAROUSEL
-} from '../../src/data/defaults';
+} from '../../src/data/defaults.js';
 
 const router = Router();
 

@@ -1,7 +1,8 @@
-import { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { readJsonFile } from '../dataStore';
-import { DEFAULT_ADMIN, AdminConfig } from '../defaultAdmin';
+import { readJsonFile } from '../dataStore.js';
+import { DEFAULT_ADMIN } from '../defaultAdmin.js';
+import type { AdminConfig } from '../defaultAdmin.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: { username: string };

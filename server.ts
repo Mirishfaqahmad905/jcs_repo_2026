@@ -1,10 +1,11 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import cors from 'cors';
-import { initializeSeedData, isServerlessEnv } from './server/dataStore';
-import authRoutes from './server/routes/auth.routes';
-import publicRoutes from './server/routes/public.routes';
-import adminRoutes from './server/routes/admin.routes';
+import { initializeSeedData, isServerlessEnv } from './server/dataStore.js';
+import authRoutes from './server/routes/auth.routes.js';
+import publicRoutes from './server/routes/public.routes.js';
+import adminRoutes from './server/routes/admin.routes.js';
 
 const isServerless = isServerlessEnv();
 

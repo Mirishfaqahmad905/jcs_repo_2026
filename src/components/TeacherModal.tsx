@@ -36,12 +36,12 @@ export const TeacherModal: React.FC<TeacherModalProps> = ({ teacher, onClose }) 
           <div className="pr-10 space-y-2">
             <p className="inline-flex items-center gap-1.5 text-amber-300 font-bold text-xs uppercase tracking-wider">
               <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{teacher.subject}</span>
+              <span>{(teacher.subject || '').trim() || (teacher.designation || '').trim()}</span>
             </p>
             <h2 id="faculty-modal-title" className="text-2xl sm:text-3xl font-extrabold text-white">
               {teacher.name}
             </h2>
-            {teacher.designation && teacher.designation.trim() !== teacher.subject.trim() && (
+            {(teacher.designation || '').trim() && (teacher.designation || '').trim() !== ((teacher.subject || '').trim() || (teacher.designation || '').trim()) && (
               <p className="text-blue-200 font-medium text-sm">
                 {teacher.designation}
               </p>
