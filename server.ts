@@ -5,7 +5,9 @@ import cors from 'cors';
 import { initializeSeedData, isServerlessEnv, getStorageMode } from './server/dataStore.js';
 import authRoutes from './server/routes/auth.routes.js';
 import publicRoutes from './server/routes/public.routes.js';
+import announcementsRoutes from './server/routes/announcements.routes.js';
 import adminRoutes from './server/routes/admin.routes.js';
+import adminAnnouncementsRoutes from './server/routes/adminAnnouncements.routes.js';
 
 const isServerless = isServerlessEnv();
 
@@ -39,8 +41,8 @@ app.use(
     }
   })
 );
-app.use(express.json({ limit: '5mb' }));
-app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+app.use(express.json({ limit: '7mb' }));
+app.use(express.urlencoded({ extended: true, limit: '7mb' }));
 
 // Return clean JSON error on malformed or oversized JSON bodies
 app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
@@ -70,7 +72,9 @@ app.get('/api/health', (_req: Request, res: Response) => {
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api', publicRoutes);
+app.use('/api', announcementsRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/admin', adminAnnouncementsRoutes);
 
 // JSON 404 handler for unmatched API routes
 app.use('/api', (_req: Request, res: Response) => {

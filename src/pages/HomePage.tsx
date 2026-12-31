@@ -8,7 +8,11 @@ import {
   CheckCircle2,
   Bell,
   Calendar,
-  Compass
+  Compass,
+  Megaphone,
+  Award,
+  Clock,
+  GraduationCap
 } from 'lucide-react';
 import {
   Program,
@@ -18,7 +22,8 @@ import {
   AboutInfo,
   GalleryItem,
   CarouselSlide,
-  ContactInfo
+  ContactInfo,
+  Announcement
 } from '../types';
 import { CollegeCarousel } from '../components/CollegeCarousel';
 import { WhatsAppButton, PhoneButton } from '../components/ContactComponents';
@@ -31,6 +36,8 @@ interface HomePageProps {
   about: AboutInfo | null;
   gallery: GalleryItem[];
   carousel?: CarouselSlide[];
+  announcements?: Announcement[];
+  onOpenAnnouncement?: (id: string) => void;
   setActiveTab: (tab: string) => void;
   onTeacherSelect: (teacher: Teacher) => void;
   contact?: ContactInfo | null;
@@ -44,6 +51,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   about,
   gallery,
   carousel = [],
+  announcements = [],
+  onOpenAnnouncement,
   setActiveTab,
   onTeacherSelect,
   contact
@@ -51,6 +60,10 @@ export const HomePage: React.FC<HomePageProps> = ({
   const activeNotifications = notifications
     .filter((n) => n.status === 'active')
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const featuredAnnouncements = announcements.filter(
+    (a) => a.showOnHomepage && a.visible !== false && a.status === 'open' && a.isOpen !== false
+  );
 
   const marqueeText = activeNotifications
     .map((n) => `${n.title}: ${n.message}`)
@@ -162,6 +175,118 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* Campus & Event Carousel */}
       <CollegeCarousel slides={carousel} />
+
+      {/* Open Admissions & Scholarships Highlight (hidden completely when empty) */}
+      {featuredAnnouncements.length > 0 && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8 text-left">
+            <div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 border-l-4 border-amber-500 pl-3 flex items-center gap-2">
+                <Megaphone className="w-6 h-6 text-amber-600" aria-hidden="true" />
+                <span>Open Announcements</span>
+              </h2>
+              <p className="text-slate-600 text-sm mt-1">
+                Current admission and scholarship opportunities open for application
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('announcements')}
+              className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold px-5 py-2.5 rounded-xl text-sm transition-all shadow-sm flex items-center gap-2 self-start sm:self-auto"
+            >
+              <span>View All Announcements</span>
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {featuredAnnouncements.map((item) => {
+              const isScholarship = item.type === 'scholarship';
+              const daysLabel =
+                typeof item.daysLeft === 'number' && item.daysLeft >= 0
+                  ? item.daysLeft === 0
+                    ? 'Last day today'
+                    : item.daysLeft === 1
+                      ? '1 day left'
+                      : `${item.daysLeft} days left`
+                  : null;
+
+              return (
+                <article
+                  key={item.id}
+                  className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:border-blue-300 overflow-hidden flex flex-col justify-between text-left transition-all"
+                >
+                  <div>
+                    {item.imageUrl && (
+                      <div className="h-44 overflow-hidden bg-slate-100">
+                        <img
+                          src={item.imageUrl}
+                          alt={item.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
+                    <div className="p-6 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            isScholarship
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-blue-100 text-blue-900'
+                          }`}
+                        >
+                          {isScholarship ? (
+                            <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                          ) : (
+                            <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          <span>{isScholarship ? 'Scholarship' : 'Admission'}</span>
+                        </span>
+                        {daysLabel && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                            <Clock className="w-3 h-3" aria-hidden="true" />
+                            <span>{daysLabel}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="text-lg font-extrabold text-slate-900 leading-snug">
+                        {item.title}
+                      </h3>
+
+                      {item.lastDate && (
+                        <p className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-rose-600" aria-hidden="true" />
+                          <span>Last date: {item.lastDate}</span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="px-6 pb-6 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenAnnouncement) {
+                          onOpenAnnouncement(item.id);
+                        } else {
+                          setActiveTab('announcements');
+                        }
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold py-2.5 px-4 rounded-xl text-sm flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <span>Apply / View</span>
+                      <ChevronRight className="w-4 h-4 text-blue-200" aria-hidden="true" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Notices & Posts Section */}
       {activeNotifications.length > 0 && (

@@ -25,7 +25,9 @@ import {
   Eye,
   EyeOff,
   Check,
-  Inbox
+  Inbox,
+  Megaphone,
+  FileText
 } from 'lucide-react';
 
 import {
@@ -40,7 +42,9 @@ import {
   CollegeStats,
   CarouselSlide,
   InquiryItem,
-  InquiryStatus
+  InquiryStatus,
+  Announcement,
+  AnnouncementApplication
 } from '../types';
 
 import {
@@ -79,8 +83,13 @@ import {
   adminGetSettings,
   adminUpdateSettings,
   changeAdminPassword,
-  logoutAdmin
+  logoutAdmin,
+  adminGetAnnouncements,
+  adminGetAnnouncementApplications
 } from '../services/api';
+
+import { AnnouncementsManager } from '../components/admin/AnnouncementsManager';
+import { ApplicationsManager } from '../components/admin/ApplicationsManager';
 
 import { compressImageFile } from '../utils/imageCompressor';
 
@@ -90,7 +99,7 @@ interface AdminDashboardProps {
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onViewPublicSite }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'faculty' | 'programs' | 'admissions' | 'about' | 'contact' | 'notifications' | 'gallery' | 'carousel' | 'inquiries' | 'contact_messages' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'faculty' | 'programs' | 'admissions' | 'announcements' | 'applications' | 'about' | 'contact' | 'notifications' | 'gallery' | 'carousel' | 'inquiries' | 'contact_messages' | 'settings'>('dashboard');
 
   // Master Data State
   const [faculty, setFaculty] = useState<Teacher[]>([]);
@@ -103,6 +112,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const [carousel, setCarousel] = useState<CarouselSlide[]>([]);
   const [inquiries, setInquiries] = useState<InquiryItem[]>([]);
   const [contactMessages, setContactMessages] = useState<InquiryItem[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [applications, setApplications] = useState<AnnouncementApplication[]>([]);
   const [stats, setStats] = useState<CollegeStats | null>(null);
   const [collegeSettings, setCollegeSettings] = useState<CollegeSettings | null>(null);
 
@@ -200,7 +211,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         admInqData,
         msgData,
         setData,
-        statsData
+        statsData,
+        annData,
+        appData
       ] = await Promise.all([
         adminGetFaculty(),
         adminGetPrograms(),
@@ -213,7 +226,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         adminGetAdmissionsInquiries(),
         adminGetContactMessages(),
         adminGetSettings(),
-        adminGetStats()
+        adminGetStats(),
+        adminGetAnnouncements(),
+        adminGetAnnouncementApplications()
       ]);
 
       setFaculty(facData);
@@ -228,6 +243,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
       setContactMessages(msgData);
       setCollegeSettings(setData);
       setStats(statsData);
+      setAnnouncements(annData);
+      setApplications(appData);
     } catch {
       showFeedback('error', 'Failed to load data! Please refresh the page.');
     } finally {
@@ -730,6 +747,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
     { id: 'faculty', label: 'Faculty', icon: Users },
     { id: 'programs', label: 'Programs', icon: BookOpen },
     { id: 'admissions', label: 'Admissions', icon: GraduationCap },
+    { id: 'announcements', label: `Announcements (${announcements.length})`, icon: Megaphone },
+    { id: 'applications', label: `Applications (${applications.length})`, icon: FileText },
     { id: 'about', label: 'About College', icon: Building2 },
     { id: 'contact', label: 'Contact', icon: PhoneCall },
     { id: 'notifications', label: 'Notices / Posts', icon: Bell },
@@ -2291,6 +2310,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB: ANNOUNCEMENTS */}
+        {activeTab === 'announcements' && (
+          <AnnouncementsManager
+            announcements={announcements}
+            onRefresh={loadAllData}
+            showFeedback={showFeedback}
+          />
+        )}
+
+        {/* TAB: ANNOUNCEMENT APPLICATIONS */}
+        {activeTab === 'applications' && (
+          <ApplicationsManager
+            applications={applications}
+            announcements={announcements}
+            onRefresh={loadAllData}
+            showFeedback={showFeedback}
+          />
         )}
 
         {/* TAB 9: SETTINGS & CHANGE PASSWORD */}

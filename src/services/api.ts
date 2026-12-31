@@ -10,7 +10,11 @@ import {
   CollegeStats,
   CarouselSlide,
   InquiryItem,
-  InquiryStatus
+  InquiryStatus,
+  Announcement,
+  AnnouncementApplication,
+  AnnouncementApplicationStatus,
+  AnnouncementType
 } from '../types';
 import {
   DEFAULT_COLLEGE,
@@ -857,3 +861,249 @@ export async function translateUrduToEnglish(
     };
   }
 }
+
+/* ==========================================================================
+   ADMISSIONS & SCHOLARSHIP ANNOUNCEMENTS API SERVICES
+   ========================================================================== */
+
+export async function fileToBase64Payload(file: File): Promise<{
+  filename: string;
+  contentType: string;
+  dataBase64: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      const dataBase64 = commaIdx >= 0 ? result.slice(commaIdx + 1) : result;
+      resolve({
+        filename: file.name,
+        contentType: file.type || 'image/jpeg',
+        dataBase64
+      });
+    };
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function fetchAnnouncements(params?: {
+  status?: 'open' | 'closed';
+  type?: AnnouncementType;
+  homepage?: boolean;
+}): Promise<Announcement[]> {
+  try {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.type) qs.set('type', params.type);
+    if (params?.homepage) qs.set('homepage', 'true');
+    const query = qs.toString();
+    const res = await fetch(`${API_BASE}/announcements${query ? `?${query}` : ''}`, {
+      cache: 'no-store'
+    });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && Array.isArray(json.data)) {
+      return json.data as Announcement[];
+    }
+  } catch {
+    // Public announcements must never show fake fallback items
+  }
+  return [];
+}
+
+export async function fetchAnnouncementById(id: string): Promise<Announcement | null> {
+  try {
+    const res = await fetch(`${API_BASE}/announcements/${encodeURIComponent(id)}`, {
+      cache: 'no-store'
+    });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) {
+      return json.data as Announcement;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function applyToAnnouncement(
+  id: string,
+  payload: {
+    studentName: string;
+    fatherName: string;
+    phone: string;
+    email?: string;
+    program: string;
+    previousSchool: string;
+    marksPercentage: string | number;
+    message?: string;
+    studentPhotoUrl?: string;
+    studentPhoto?: {
+      filename: string;
+      contentType: string;
+      dataBase64: string;
+    };
+  }
+): Promise<{ success: boolean; message?: string; data?: AnnouncementApplication }> {
+  try {
+    const res = await fetch(`${API_BASE}/announcements/${encodeURIComponent(id)}/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const json = await safeJson(res);
+    if (json) return json;
+    return {
+      success: false,
+      message: 'Unable to submit application right now. Please try again.'
+    };
+  } catch {
+    return {
+      success: false,
+      message: 'Unable to reach the server. Please check your connection and try again.'
+    };
+  }
+}
+
+export async function adminGetAnnouncements(): Promise<Announcement[]> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/announcements`, {
+      headers: getAuthHeader(),
+      cache: 'no-store'
+    });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && Array.isArray(json.data)) {
+      return json.data as Announcement[];
+    }
+  } catch {
+    // return empty array — never seed fake announcements
+  }
+  return [];
+}
+
+export async function adminCreateAnnouncement(data: Partial<Announcement>) {
+  try {
+    const res = await fetch(`${API_BASE}/admin/announcements`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(data)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to create announcement.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminUpdateAnnouncement(id: string, data: Partial<Announcement>) {
+  try {
+    const res = await fetch(`${API_BASE}/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(data)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update announcement.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminDeleteAnnouncement(id: string) {
+  try {
+    const res = await fetch(`${API_BASE}/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeader()
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete announcement.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminUploadAnnouncementImage(file: File): Promise<{
+  success: boolean;
+  url?: string;
+  message?: string;
+}> {
+  try {
+    const payload = await fileToBase64Payload(file);
+    const res = await fetch(`${API_BASE}/admin/uploads/announcement-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json?.data?.url) {
+      return { success: true, url: json.data.url as string };
+    }
+    return {
+      success: false,
+      message: json?.message || json?.error || 'Image upload failed. You can also paste an image URL.'
+    };
+  } catch {
+    return {
+      success: false,
+      message: 'Could not upload image. Please check file size/format or paste an image URL.'
+    };
+  }
+}
+
+export async function adminGetAnnouncementApplications(filters?: {
+  announcementId?: string;
+  status?: AnnouncementApplicationStatus | '';
+  q?: string;
+}): Promise<AnnouncementApplication[]> {
+  try {
+    const qs = new URLSearchParams();
+    if (filters?.announcementId) qs.set('announcementId', filters.announcementId);
+    if (filters?.status) qs.set('status', filters.status);
+    if (filters?.q && filters.q.trim()) qs.set('q', filters.q.trim());
+    const query = qs.toString();
+    const res = await fetch(
+      `${API_BASE}/admin/announcement-applications${query ? `?${query}` : ''}`,
+      { headers: getAuthHeader(), cache: 'no-store' }
+    );
+    const json = await safeJson(res);
+    if (res.ok && json?.success && Array.isArray(json.data)) {
+      return json.data as AnnouncementApplication[];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export async function adminUpdateApplicationStatus(
+  id: string,
+  status: AnnouncementApplicationStatus
+) {
+  try {
+    const res = await fetch(
+      `${API_BASE}/admin/announcement-applications/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify({ status })
+      }
+    );
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update application status.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminDeleteApplication(id: string) {
+  try {
+    const res = await fetch(
+      `${API_BASE}/admin/announcement-applications/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        headers: getAuthHeader()
+      }
+    );
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete application.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+

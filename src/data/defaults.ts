@@ -9,7 +9,9 @@ import type {
   CollegeSettings,
   CollegeInfo,
   CarouselSlide,
-  InquiryItem
+  InquiryItem,
+  Announcement,
+  AnnouncementApplication
 } from '../types.js';
 
 export const DEFAULT_COLLEGE: CollegeInfo = {
@@ -307,3 +309,5 @@ export const DEFAULT_CAROUSEL: CarouselSlide[] = [
 ];
 
 export const DEFAULT_INQUIRIES: InquiryItem[] = [];
+export const DEFAULT_ANNOUNCEMENTS: Announcement[] = [];
+export const DEFAULT_ANNOUNCEMENT_APPLICATIONS: AnnouncementApplication[] = [];

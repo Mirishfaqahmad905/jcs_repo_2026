@@ -46,6 +46,7 @@ export const Footer: React.FC<FooterProps> = ({ setActiveTab, onAdminClick, cont
                 { id: 'programs', title: 'Academic Programs' },
                 { id: 'faculty', title: 'Faculty' },
                 { id: 'admissions', title: 'Admissions' },
+                { id: 'announcements', title: 'Announcements' },
                 { id: 'notices', title: 'Notices & Posts' },
                 { id: 'gallery', title: 'Photo Gallery' },
                 { id: 'contact', title: 'Contact Us' },

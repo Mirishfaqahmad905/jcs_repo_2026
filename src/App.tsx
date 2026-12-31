@@ -8,7 +8,8 @@ import {
   NotificationItem,
   GalleryItem,
   CollegeSettings,
-  CarouselSlide
+  CarouselSlide,
+  Announcement
 } from './types';
 
 import {
@@ -21,6 +22,7 @@ import {
   fetchGallery,
   fetchSettings,
   fetchCarousel,
+  fetchAnnouncements,
   checkAdminSession
 } from './services/api';
 
@@ -35,6 +37,7 @@ import { AboutPage } from './pages/AboutPage';
 import { ProgramsPage } from './pages/ProgramsPage';
 import { FacultyPage } from './pages/FacultyPage';
 import { AdmissionsPage } from './pages/AdmissionsPage';
+import { AnnouncementsPage } from './pages/AnnouncementsPage';
 import { NoticesPage } from './pages/NoticesPage';
 import { GalleryPage } from './pages/GalleryPage';
 import { ContactPage } from './pages/ContactPage';
@@ -59,6 +62,7 @@ const TAB_TO_PATH: Record<string, string> = {
   programs: '/programs',
   faculty: '/faculty',
   admissions: '/admissions',
+  announcements: '/announcements',
   notices: '/notices',
   gallery: '/gallery',
   contact: '/contact',
@@ -77,6 +81,9 @@ function resolveTabFromPath(pathname: string): string {
       return 'faculty';
     case '/admissions':
       return 'admissions';
+    case '/announcements':
+    case '/scholarships':
+      return 'announcements';
     case '/notices':
     case '/posts':
       return 'notices';
@@ -110,6 +117,8 @@ export default function App() {
   const [gallery, setGallery] = useState<GalleryItem[]>(DEFAULT_GALLERY);
   const [carousel, setCarousel] = useState<CarouselSlide[]>(DEFAULT_CAROUSEL);
   const [settings, setSettings] = useState<CollegeSettings | null>(DEFAULT_SETTINGS);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [selectedAnnouncementId, setSelectedAnnouncementId] = useState<string | null>(null);
 
   // Global Selected Teacher Modal
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
@@ -132,7 +141,7 @@ export default function App() {
   // Load public data from REST API (helpers fall back to bundled defaults on error/empty)
   const loadPublicData = useCallback(async () => {
     try {
-      const [facData, progData, admData, abtData, conData, notData, galData, carData, setData] = await Promise.all([
+      const [facData, progData, admData, abtData, conData, notData, galData, carData, setData, annData] = await Promise.all([
         fetchFaculty(),
         fetchPrograms(),
         fetchAdmissions(),
@@ -141,7 +150,8 @@ export default function App() {
         fetchNotifications(),
         fetchGallery(),
         fetchCarousel(),
-        fetchSettings()
+        fetchSettings(),
+        fetchAnnouncements()
       ]);
 
       setTeachers(facData);
@@ -153,6 +163,7 @@ export default function App() {
       setGallery(galData);
       setCarousel(carData);
       setSettings(setData);
+      setAnnouncements(annData);
     } catch {
       // Keep bundled default state
     } finally {
@@ -265,6 +276,11 @@ export default function App() {
                   about={about}
                   gallery={gallery}
                   carousel={carousel}
+                  announcements={announcements}
+                  onOpenAnnouncement={(id) => {
+                    setSelectedAnnouncementId(id);
+                    navigateTo('announcements');
+                  }}
                   setActiveTab={navigateTo}
                   onTeacherSelect={(t) => setSelectedTeacher(t)}
                   contact={contact}
@@ -281,6 +297,13 @@ export default function App() {
 
               {activeTab === 'admissions' && (
                 <AdmissionsPage admissions={admissions} contact={contact} programs={programs} />
+              )}
+
+              {activeTab === 'announcements' && (
+                <AnnouncementsPage
+                  announcements={announcements}
+                  initialAnnouncementId={selectedAnnouncementId}
+                />
               )}
 
               {activeTab === 'notices' && <NoticesPage notifications={notifications} />}

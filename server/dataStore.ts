@@ -37,7 +37,7 @@ export interface BlobClientAdapter {
   ) => Promise<{ statusCode: number; stream: ReadableStream<Uint8Array> | null } | null>;
   put: (
     pathname: string,
-    body: string,
+    body: string | Buffer,
     options: {
       access: 'public' | 'private';
       addRandomSuffix?: boolean;
@@ -143,6 +143,8 @@ export function getBundledDefault<T>(filename: string, fallback: T): T {
       return cloneValue(DEFAULT_CAROUSEL) as unknown as T;
     case 'inquiries.json':
     case 'contact-messages.json':
+    case 'announcements.json':
+    case 'announcement-applications.json':
       return cloneValue(DEFAULT_INQUIRIES) as unknown as T;
     default:
       return cloneValue(fallback);
@@ -574,4 +576,59 @@ export async function initializeSeedData(): Promise<void> {
   readJsonFile('carousel.json', DEFAULT_CAROUSEL);
   readJsonFile('inquiries.json', DEFAULT_INQUIRIES);
   readJsonFile('contact-messages.json', DEFAULT_INQUIRIES);
+  readJsonFile('announcements.json', []);
+  readJsonFile('announcement-applications.json', []);
+}
+
+export interface ImageUploadResult {
+  ok: boolean;
+  url?: string;
+  pathname?: string;
+  status?: number;
+  error?: string;
+}
+
+/**
+ * Upload a validated image Buffer to Vercel Blob under jcs-uploads/<folder>/<timestamp>-<name>.
+ * Never crashes when BLOB_READ_WRITE_TOKEN is absent (returns clean error so UI can fall back to URL).
+ */
+export async function uploadImageToBlob(
+  folder: 'announcements' | 'applications',
+  safeFilename: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<ImageUploadResult> {
+  if (!hasBlobToken()) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Image upload requires Vercel Blob storage (BLOB_READ_WRITE_TOKEN). You can paste an image URL instead.'
+    };
+  }
+
+  const token = process.env.BLOB_READ_WRITE_TOKEN!.trim();
+  const cleanName = path.basename(safeFilename).replace(/[^a-zA-Z0-9._-]/g, '-');
+  const pathname = `jcs-uploads/${folder}/${Date.now()}-${cleanName}`;
+
+  try {
+    const client = await getBlobClient();
+    const res = await client.put(pathname, buffer, {
+      access: 'public',
+      addRandomSuffix: false,
+      allowOverwrite: false,
+      contentType,
+      token
+    });
+    return { ok: true, url: res.url, pathname: res.pathname };
+  } catch (err) {
+    console.error(
+      `[Blob Upload] Failed for ${pathname}:`,
+      err instanceof Error ? err.message : 'Unknown error'
+    );
+    return {
+      ok: false,
+      status: 503,
+      error: 'Failed to upload image to storage right now. Please try again or paste an image URL.'
+    };
+  }
 }

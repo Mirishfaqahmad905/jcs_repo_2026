@@ -204,3 +204,50 @@ export interface InquiryItem {
   createdAt: string;
   updatedAt?: string;
 }
+
+export type AnnouncementType = 'admission' | 'scholarship';
+export type AnnouncementStatus = 'open' | 'closed';
+
+export interface Announcement {
+  id: string;
+  title: string;
+  type: AnnouncementType;
+  description: string;
+  imageUrl: string;
+  startDate: string;
+  lastDate: string;
+  eligibility: string;
+  requiredDocuments: string;
+  amount: string;
+  applyLink: string;
+  useBuiltInForm: boolean;
+  status: AnnouncementStatus;
+  visible: boolean;
+  showOnHomepage: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+  isOpen?: boolean;
+  daysLeft?: number | null;
+}
+
+export type AnnouncementApplicationStatus = 'new' | 'reviewed' | 'accepted' | 'rejected';
+
+export interface AnnouncementApplication {
+  id: string;
+  announcementId: string;
+  announcementTitle: string;
+  announcementType?: AnnouncementType;
+  studentName: string;
+  fatherName: string;
+  phone: string;
+  email: string;
+  program: 'Pre-Medical' | 'Pre-Engineering' | 'Computer Science';
+  previousSchool: string;
+  marksPercentage: string;
+  message: string;
+  studentPhotoUrl: string;
+  status: AnnouncementApplicationStatus;
+  createdAt: string;
+  updatedAt?: string;
+}
