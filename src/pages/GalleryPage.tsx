@@ -9,19 +9,27 @@ interface GalleryPageProps {
 export const GalleryPage: React.FC<GalleryPageProps> = ({ gallery }) => {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
+  const visibleGallery = React.useMemo(
+    () =>
+      [...gallery]
+        .filter((g) => g.status !== 'hidden' && Boolean(g.imageUrl))
+        .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999)),
+    [gallery]
+  );
+
   const handleClose = useCallback(() => setSelectedIndex(null), []);
 
   const handleNext = useCallback(() => {
-    if (gallery.length === 0) return;
-    setSelectedIndex((prev) => (prev === null ? null : (prev + 1) % gallery.length));
-  }, [gallery.length]);
+    if (visibleGallery.length === 0) return;
+    setSelectedIndex((prev) => (prev === null ? null : (prev + 1) % visibleGallery.length));
+  }, [visibleGallery.length]);
 
   const handlePrev = useCallback(() => {
-    if (gallery.length === 0) return;
+    if (visibleGallery.length === 0) return;
     setSelectedIndex((prev) =>
-      prev === null ? null : (prev - 1 + gallery.length) % gallery.length
+      prev === null ? null : (prev - 1 + visibleGallery.length) % visibleGallery.length
     );
-  }, [gallery.length]);
+  }, [visibleGallery.length]);
 
   useEffect(() => {
     if (selectedIndex === null) return;
@@ -41,8 +49,8 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({ gallery }) => {
   }, [selectedIndex, handleClose, handleNext, handlePrev]);
 
   const selectedImage =
-    selectedIndex !== null && selectedIndex >= 0 && selectedIndex < gallery.length
-      ? gallery[selectedIndex]
+    selectedIndex !== null && selectedIndex >= 0 && selectedIndex < visibleGallery.length
+      ? visibleGallery[selectedIndex]
       : null;
 
   return (
@@ -54,9 +62,9 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({ gallery }) => {
           <span className="bg-blue-500/30 text-blue-100 font-bold text-xs px-3 py-1 rounded-full border border-blue-400/30">
             Photo Gallery
           </span>
-          {gallery.length > 0 && (
+          {visibleGallery.length > 0 && (
             <span className="text-xs font-semibold text-blue-200">
-              {gallery.length} {gallery.length === 1 ? 'photo' : 'photos'}
+              {visibleGallery.length} {visibleGallery.length === 1 ? 'photo' : 'photos'}
             </span>
           )}
         </div>
@@ -69,14 +77,14 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({ gallery }) => {
       </div>
 
       {/* Gallery Grid */}
-      {gallery.length === 0 ? (
+      {visibleGallery.length === 0 ? (
         <div className="bg-slate-50 border border-slate-200 p-12 rounded-2xl text-center space-y-2">
           <Image className="w-12 h-12 text-slate-400 mx-auto" aria-hidden="true" />
           <p className="text-slate-800 font-bold text-lg">No photos in gallery</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {gallery.map((item, idx) => (
+          {visibleGallery.map((item, idx) => (
             <button
               key={item.id}
               type="button"
@@ -133,7 +141,7 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({ gallery }) => {
           aria-label={selectedImage.title}
           onClick={handleClose}
         >
-          {gallery.length > 1 && (
+          {visibleGallery.length > 1 && (
             <>
               <button
                 type="button"
@@ -195,7 +203,7 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({ gallery }) => {
                   )}
                 </div>
                 <span className="text-xs text-blue-300 font-semibold">
-                  {selectedIndex + 1} / {gallery.length} • {selectedImage.date}
+                  {selectedIndex + 1} / {visibleGallery.length} • {selectedImage.date}
                 </span>
               </div>
               <h3 className="text-xl font-bold text-white">{selectedImage.title}</h3>

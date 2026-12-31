@@ -24,7 +24,8 @@ import {
   cleanupStockMediaIfNeeded,
   importPhotosFromFacebook,
   importPhotoFromUrl,
-  uploadGalleryPhotoBuffer
+  uploadGalleryPhotoBuffer,
+  syncCarouselAndGalleryCollections
 } from '../mediaImporter.js';
 import {
   asyncHandler,
@@ -453,9 +454,8 @@ router.get(
   asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
     setNoStore(res);
     await cleanupStockMediaIfNeeded().catch(() => {});
-    const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
-    const list = Array.isArray(gallery) ? sortGalleryByOrder(gallery) : [];
-    return res.json({ success: true, data: list });
+    const { gallery } = await syncCarouselAndGalleryCollections();
+    return res.json({ success: true, data: sortGalleryByOrder(gallery) });
   })
 );
 
@@ -607,6 +607,24 @@ router.put(
     const saved = await writeCollection('gallery.json', list);
     if (!saved.ok) {
       return res.status(503).json({ success: false, message: saved.error || 'Failed to update gallery item.' });
+    }
+
+    if (list[index].addToCarousel === false) {
+      try {
+        const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
+        if (Array.isArray(slides)) {
+          const nextSlides = slides.filter((s) => {
+            if (s.galleryId && String(s.galleryId).trim() === targetId) return false;
+            if (list[index].facebookPhotoId && s.facebookPhotoId === list[index].facebookPhotoId) return false;
+            return true;
+          });
+          if (nextSlides.length !== slides.length) {
+            await writeCollection('carousel.json', nextSlides);
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
     }
 
     return res.json({ success: true, message: 'Gallery item updated successfully.', data: list[index] });
@@ -861,8 +879,8 @@ router.get(
   asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
     setNoStore(res);
     await cleanupStockMediaIfNeeded().catch(() => {});
-    const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
-    return res.json({ success: true, data: Array.isArray(slides) ? slides : [] });
+    const { carousel } = await syncCarouselAndGalleryCollections();
+    return res.json({ success: true, data: carousel });
   })
 );
 
@@ -919,15 +937,39 @@ router.delete(
     const targetId = String(req.params.id).trim();
     const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
     const list = Array.isArray(slides) ? slides : [];
+    const removedSlide = list.find((s) => String(s.id).trim() === targetId);
     const filtered = list.filter((s) => String(s.id).trim() !== targetId);
 
-    if (filtered.length === list.length) {
+    if (!removedSlide || filtered.length === list.length) {
       return res.status(404).json({ success: false, message: 'Slide not found.' });
     }
 
     const saved = await writeCollection('carousel.json', filtered);
     if (!saved.ok) {
       return res.status(503).json({ success: false, message: saved.error || 'Failed to delete slide.' });
+    }
+
+    // Turn off addToCarousel on linked gallery item so sync won't re-append deleted slide
+    try {
+      const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
+      if (Array.isArray(gallery)) {
+        let changed = false;
+        const nextGallery = gallery.map((g) => {
+          const matchesId = removedSlide.galleryId && g.id === removedSlide.galleryId;
+          const matchesFb = removedSlide.facebookPhotoId && g.facebookPhotoId === removedSlide.facebookPhotoId;
+          const matchesUrl = removedSlide.imageUrl && g.imageUrl === removedSlide.imageUrl;
+          if ((matchesId || matchesFb || matchesUrl) && g.addToCarousel !== false) {
+            changed = true;
+            return { ...g, addToCarousel: false };
+          }
+          return g;
+        });
+        if (changed) {
+          await writeCollection('gallery.json', nextGallery);
+        }
+      }
+    } catch {
+      // Non-fatal
     }
 
     return res.json({ success: true, message: 'Slide deleted successfully.' });

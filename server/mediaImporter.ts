@@ -114,18 +114,21 @@ interface MediaImporterDeps {
 let testDeps: MediaImporterDeps | null = null;
 let inFlightAutoImport: Promise<FacebookImportResult | null> | null = null;
 let inFlightStockCleanup: Promise<void> | null = null;
+let inFlightSync: Promise<{ gallery: GalleryItem[]; carousel: CarouselSlide[] }> | null = null;
 let lastAutoAttemptMemoryMs = 0;
 
 export function setMediaImporterDepsForTests(deps: MediaImporterDeps | null): void {
   testDeps = deps;
   inFlightAutoImport = null;
   inFlightStockCleanup = null;
+  inFlightSync = null;
   lastAutoAttemptMemoryMs = 0;
 }
 
 export function resetAutoImportState(): void {
   inFlightAutoImport = null;
   inFlightStockCleanup = null;
+  inFlightSync = null;
   lastAutoAttemptMemoryMs = 0;
 }
 
@@ -189,6 +192,224 @@ export async function cleanupStockMediaIfNeeded(): Promise<void> {
 
   inFlightStockCleanup = run();
   return inFlightStockCleanup;
+}
+
+/* ==========================================================================
+   GALLERY <-> CAROUSEL MERGE & ONE-TIME SYNC MIGRATION
+   ========================================================================== */
+
+function sortItemsByOrder<T extends { order?: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const ao = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+    const bo = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+    return ao - bo;
+  });
+}
+
+function normalizeMediaUrlKey(urlStr: unknown): string {
+  return typeof urlStr === 'string' ? urlStr.trim().toLowerCase() : '';
+}
+
+function isGroupPhotoRecord(entry: {
+  id?: string;
+  galleryId?: string;
+  imageUrl?: string;
+  title?: string;
+}): boolean {
+  const title = (entry.title || '').trim().toLowerCase();
+  const url = normalizeMediaUrlKey(entry.imageUrl);
+  return (
+    entry.id === 'gal-group-001' ||
+    entry.id === 'slide-group-001' ||
+    entry.galleryId === 'gal-group-001' ||
+    url === '/images/jcs_group_photo.jpg' ||
+    title === 'faculty & students group photo'
+  );
+}
+
+export function mergeGalleryAndCarouselData(
+  rawCarousel: CarouselSlide[],
+  rawGallery: GalleryItem[]
+): {
+  gallery: GalleryItem[];
+  carousel: CarouselSlide[];
+  galleryChanged: boolean;
+  carouselChanged: boolean;
+} {
+  let galleryChanged = false;
+  let carouselChanged = false;
+
+  const baseGalleryRaw = Array.isArray(rawGallery) ? rawGallery : [];
+  const baseCarouselRaw = Array.isArray(rawCarousel) ? rawCarousel : [];
+
+  const galleryFiltered = baseGalleryRaw.filter(
+    (g) => Boolean(g?.imageUrl) && !isUnsplashStockUrl(g?.imageUrl)
+  );
+  if (galleryFiltered.length !== baseGalleryRaw.length) galleryChanged = true;
+
+  const carouselFiltered = baseCarouselRaw.filter(
+    (s) => Boolean(s?.imageUrl) && !isUnsplashStockUrl(s?.imageUrl)
+  );
+  if (carouselFiltered.length !== baseCarouselRaw.length) carouselChanged = true;
+
+  // Preserve original group photo in gallery if it still exists in carousel.json
+  const galleryList: GalleryItem[] = [...galleryFiltered];
+  const groupSlide = carouselFiltered.find((s) => isGroupPhotoRecord(s));
+  if (groupSlide && !galleryList.some((g) => isGroupPhotoRecord(g))) {
+    const groupItem: GalleryItem = {
+      id: groupSlide.galleryId || DEFAULT_GALLERY[0].id,
+      title: groupSlide.title || DEFAULT_GALLERY[0].title,
+      description: groupSlide.subtitle || DEFAULT_GALLERY[0].description,
+      imageUrl: groupSlide.imageUrl || DEFAULT_GALLERY[0].imageUrl,
+      category: 'Campus',
+      status: groupSlide.status === 'hidden' ? 'hidden' : 'active',
+      date: DEFAULT_GALLERY[0].date,
+      source: groupSlide.source || 'local',
+      order: typeof groupSlide.order === 'number' && Number.isFinite(groupSlide.order) ? groupSlide.order : 1,
+      addToCarousel: true
+    };
+    galleryList.unshift(groupItem);
+    galleryChanged = true;
+  }
+
+  // De-duplicate gallery items by id / normalized imageUrl
+  const dedupedGallery: GalleryItem[] = [];
+  const seenGalIds = new Set<string>();
+  const seenGalUrls = new Set<string>();
+  const seenGalFbIds = new Set<string>();
+  for (const item of sortItemsByOrder(galleryList)) {
+    const id = String(item.id || '').trim();
+    const urlKey = normalizeMediaUrlKey(item.imageUrl);
+    const fbId = item.facebookPhotoId?.trim();
+    if ((id && seenGalIds.has(id)) || (urlKey && seenGalUrls.has(urlKey)) || (fbId && seenGalFbIds.has(fbId))) {
+      galleryChanged = true;
+      continue;
+    }
+    if (id) seenGalIds.add(id);
+    if (urlKey) seenGalUrls.add(urlKey);
+    if (fbId) seenGalFbIds.add(fbId);
+    dedupedGallery.push(item);
+  }
+
+  // De-duplicate existing carousel slides
+  const carouselList: CarouselSlide[] = [];
+  const seenSlideIds = new Set<string>();
+  const seenSlideGalleryIds = new Set<string>();
+  const seenSlideUrls = new Set<string>();
+  const seenSlideFbIds = new Set<string>();
+  let hasGroupInCarousel = false;
+
+  for (const slide of sortItemsByOrder(carouselFiltered)) {
+    const id = String(slide.id || '').trim();
+    const galId = slide.galleryId?.trim();
+    const urlKey = normalizeMediaUrlKey(slide.imageUrl);
+    const fbId = slide.facebookPhotoId?.trim();
+    if (
+      (id && seenSlideIds.has(id)) ||
+      (urlKey && seenSlideUrls.has(urlKey)) ||
+      (fbId && seenSlideFbIds.has(fbId))
+    ) {
+      carouselChanged = true;
+      continue;
+    }
+    if (id) seenSlideIds.add(id);
+    if (galId) seenSlideGalleryIds.add(galId);
+    if (urlKey) seenSlideUrls.add(urlKey);
+    if (fbId) seenSlideFbIds.add(fbId);
+    if (isGroupPhotoRecord(slide)) hasGroupInCarousel = true;
+    carouselList.push(slide);
+  }
+
+  let maxOrder = carouselList.reduce(
+    (max, s) => (typeof s.order === 'number' && Number.isFinite(s.order) && s.order > max ? s.order : max),
+    0
+  );
+
+  // Merge all active gallery items with addToCarousel=true into carousel.json
+  for (const item of dedupedGallery) {
+    if (item.status === 'hidden' || !item.imageUrl) continue;
+    if (item.addToCarousel !== true) continue;
+
+    const urlKey = normalizeMediaUrlKey(item.imageUrl);
+    const fbId = item.facebookPhotoId?.trim();
+    const targetSlideId = fbId ? `slide-fb-${fbId}` : `gal-slide-${item.id}`;
+
+    if (
+      seenSlideGalleryIds.has(item.id) ||
+      seenSlideIds.has(targetSlideId) ||
+      seenSlideIds.has(item.id) ||
+      (fbId && seenSlideFbIds.has(fbId)) ||
+      seenSlideUrls.has(urlKey) ||
+      (isGroupPhotoRecord(item) && hasGroupInCarousel)
+    ) {
+      continue;
+    }
+
+    seenSlideIds.add(targetSlideId);
+    seenSlideGalleryIds.add(item.id);
+    if (fbId) seenSlideFbIds.add(fbId);
+    seenSlideUrls.add(urlKey);
+    if (isGroupPhotoRecord(item)) hasGroupInCarousel = true;
+
+    maxOrder += 1;
+    carouselList.push({
+      id: targetSlideId,
+      title: item.title || 'Jamal College of Sciences, Mayar',
+      subtitle: item.description || item.title || '',
+      imageUrl: item.imageUrl,
+      badge: item.source === FACEBOOK_SOURCE ? 'From Facebook' : item.category || 'Campus',
+      status: 'active',
+      order: maxOrder,
+      source: item.source,
+      facebookPhotoId: fbId,
+      galleryId: item.id
+    });
+    carouselChanged = true;
+  }
+
+  return {
+    gallery: sortItemsByOrder(dedupedGallery),
+    carousel: sortItemsByOrder(carouselList),
+    galleryChanged,
+    carouselChanged
+  };
+}
+
+export async function syncCarouselAndGalleryCollections(): Promise<{
+  gallery: GalleryItem[];
+  carousel: CarouselSlide[];
+}> {
+  if (inFlightSync) return inFlightSync;
+
+  const run = async (): Promise<{ gallery: GalleryItem[]; carousel: CarouselSlide[] }> => {
+    try {
+      const [rawGallery, rawCarousel] = await Promise.all([
+        readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY),
+        readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL)
+      ]);
+
+      const merged = mergeGalleryAndCarouselData(
+        Array.isArray(rawCarousel) && rawCarousel.length > 0 ? rawCarousel : DEFAULT_CAROUSEL,
+        Array.isArray(rawGallery) ? rawGallery : DEFAULT_GALLERY
+      );
+
+      if (merged.galleryChanged) {
+        await writeCollection<GalleryItem[]>('gallery.json', merged.gallery).catch(() => {});
+      }
+      if (merged.carouselChanged) {
+        await writeCollection<CarouselSlide[]>('carousel.json', merged.carousel).catch(() => {});
+      }
+
+      return { gallery: merged.gallery, carousel: merged.carousel };
+    } catch {
+      return { gallery: DEFAULT_GALLERY, carousel: DEFAULT_CAROUSEL };
+    } finally {
+      inFlightSync = null;
+    }
+  };
+
+  inFlightSync = run();
+  return inFlightSync;
 }
 
 /* ==========================================================================

@@ -93,7 +93,7 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
 
     const activeGallery = [...gallery]
-      .filter((g) => g.status !== 'hidden' && g.imageUrl)
+      .filter((g) => g.status !== 'hidden' && g.imageUrl && g.addToCarousel !== false)
       .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999));
 
     for (const item of activeGallery) {
@@ -102,14 +102,19 @@ export const HomePage: React.FC<HomePageProps> = ({
       if (seenGalleryIds.has(item.id)) continue;
       if (item.facebookPhotoId && seenFbIds.has(item.facebookPhotoId)) continue;
       if (seenUrls.has(urlKey)) continue;
-      // Avoid duplicating the bundled group photo when carousel already holds its base64 copy
-      if (item.id === 'gal-group-001' && seenGroupTitles.has(titleKey)) continue;
+      if (
+        (item.id === 'gal-group-001' || titleKey === 'faculty & students group photo') &&
+        seenGroupTitles.has('faculty & students group photo')
+      ) {
+        continue;
+      }
 
       seenUrls.add(urlKey);
       seenGalleryIds.add(item.id);
       if (item.facebookPhotoId) seenFbIds.add(item.facebookPhotoId);
+      if (titleKey) seenGroupTitles.add(titleKey);
       result.push({
-        id: `gal-slide-${item.id}`,
+        id: item.facebookPhotoId ? `slide-fb-${item.facebookPhotoId}` : `gal-slide-${item.id}`,
         title: item.title,
         subtitle: item.description || item.title,
         imageUrl: item.imageUrl,
@@ -124,6 +129,15 @@ export const HomePage: React.FC<HomePageProps> = ({
 
     return result;
   }, [carousel, gallery]);
+
+  const previewGallery = React.useMemo(
+    () =>
+      [...gallery]
+        .filter((g) => g.status !== 'hidden' && Boolean(g.imageUrl))
+        .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999))
+        .slice(0, 8),
+    [gallery]
+  );
 
   return (
     <div className="space-y-16 pb-12">
@@ -549,8 +563,8 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       </section>
 
-      {/* Gallery Preview */}
-      {gallery.length > 0 && (
+      {/* Gallery Preview (up to 8 photos grid) */}
+      {previewGallery.length > 0 && (
         <section className="bg-slate-900 text-white py-16 border-y border-slate-800">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-10 text-left">
@@ -559,7 +573,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   Campus Life & Gallery
                 </h2>
                 <p className="text-slate-300 text-sm mt-1">
-                  Highlights from laboratories, workshops, and college events
+                  Real campus moments and highlights from Jamal College of Sciences, Mayar
                 </p>
               </div>
               <button
@@ -567,14 +581,19 @@ export const HomePage: React.FC<HomePageProps> = ({
                 onClick={() => setActiveTab('gallery')}
                 className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition-all shadow-md self-start md:self-auto"
               >
-                View Full Gallery
+                View Full Gallery ({gallery.filter((g) => g.status !== 'hidden' && g.imageUrl).length})
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {gallery.slice(0, 3).map((item) => (
-                <div key={item.id} className="rounded-2xl overflow-hidden bg-slate-800 border border-slate-700 shadow-lg group">
-                  <div className="h-52 overflow-hidden">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {previewGallery.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab('gallery')}
+                  className="rounded-2xl overflow-hidden bg-slate-800 border border-slate-700 hover:border-blue-500 shadow-lg group text-left flex flex-col transition-all focus:outline-none focus:ring-2 focus:ring-blue-400"
+                >
+                  <div className="h-48 w-full overflow-hidden bg-slate-950">
                     <img
                       src={item.imageUrl}
                       alt={item.title}
@@ -583,11 +602,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
                   </div>
-                  <div className="p-4 text-left space-y-1">
-                    <h3 className="font-bold text-blue-300 text-base">{item.title}</h3>
-                    <p className="text-xs text-slate-300 line-clamp-2">{item.description}</p>
+                  <div className="p-4 text-left space-y-1 flex-1">
+                    <h3 className="font-bold text-blue-300 text-sm line-clamp-1">{item.title}</h3>
+                    {item.description && (
+                      <p className="text-xs text-slate-300 line-clamp-2">{item.description}</p>
+                    )}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>

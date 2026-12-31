@@ -5,7 +5,8 @@ import { readCollection, writeCollection, readUploadedBlob } from '../dataStore.
 import {
   cleanupStockMediaIfNeeded,
   isUnsplashStockUrl,
-  maybeAutoImportFacebookPhotos
+  maybeAutoImportFacebookPhotos,
+  syncCarouselAndGalleryCollections
 } from '../mediaImporter.js';
 import { validateInquiryPayload, asyncHandler } from '../validation.js';
 import type {
@@ -135,13 +136,10 @@ router.get(
     setNoStore(res);
     await cleanupStockMediaIfNeeded().catch(() => {});
     await maybeAutoImportFacebookPhotos().catch(() => {});
-    const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
-    const cleaned = Array.isArray(gallery)
-      ? gallery.filter((g) => !isUnsplashStockUrl(g?.imageUrl))
-      : [];
+    const { gallery } = await syncCarouselAndGalleryCollections();
+    const cleaned = gallery.filter((g) => !isUnsplashStockUrl(g?.imageUrl) && g.status !== 'hidden');
     const list = cleaned.length > 0 ? cleaned : DEFAULT_GALLERY;
-    const activeGallery = sortByOrder(list.filter((g) => g.status !== 'hidden'));
-    return res.json({ success: true, data: activeGallery });
+    return res.json({ success: true, data: sortByOrder(list) });
   })
 );
 
@@ -152,13 +150,10 @@ router.get(
     setNoStore(res);
     await cleanupStockMediaIfNeeded().catch(() => {});
     await maybeAutoImportFacebookPhotos().catch(() => {});
-    const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
-    const cleaned = Array.isArray(slides)
-      ? slides.filter((s) => !isUnsplashStockUrl(s?.imageUrl))
-      : [];
+    const { carousel } = await syncCarouselAndGalleryCollections();
+    const cleaned = carousel.filter((s) => !isUnsplashStockUrl(s?.imageUrl) && s.status !== 'hidden');
     const list = cleaned.length > 0 ? cleaned : DEFAULT_CAROUSEL;
-    const activeSlides = sortByOrder(list.filter((s) => s.status !== 'hidden'));
-    return res.json({ success: true, data: activeSlides });
+    return res.json({ success: true, data: sortByOrder(list) });
   })
 );
 
