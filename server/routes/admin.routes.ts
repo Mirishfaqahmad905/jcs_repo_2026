@@ -21,6 +21,7 @@ import type { AdminConfig } from '../defaultAdmin.js';
 import { requireAdminAuth } from '../middleware/auth.middleware.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import {
+  cleanupStockMediaIfNeeded,
   importPhotosFromFacebook,
   importPhotoFromUrl,
   uploadGalleryPhotoBuffer
@@ -451,6 +452,7 @@ router.get(
   '/gallery',
   asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
     setNoStore(res);
+    await cleanupStockMediaIfNeeded().catch(() => {});
     const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
     const list = Array.isArray(gallery) ? sortGalleryByOrder(gallery) : [];
     return res.json({ success: true, data: list });
@@ -857,6 +859,7 @@ router.get(
   '/carousel',
   asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
     setNoStore(res);
+    await cleanupStockMediaIfNeeded().catch(() => {});
     const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
     return res.json({ success: true, data: Array.isArray(slides) ? slides : [] });
   })

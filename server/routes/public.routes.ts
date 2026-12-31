@@ -2,7 +2,11 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { readCollection, writeCollection } from '../dataStore.js';
-import { maybeAutoImportFacebookPhotos } from '../mediaImporter.js';
+import {
+  cleanupStockMediaIfNeeded,
+  isUnsplashStockUrl,
+  maybeAutoImportFacebookPhotos
+} from '../mediaImporter.js';
 import { validateInquiryPayload, asyncHandler } from '../validation.js';
 import type {
   Teacher,
@@ -129,9 +133,13 @@ router.get(
   '/gallery',
   asyncHandler(async (_req: Request, res: Response) => {
     setNoStore(res);
+    await cleanupStockMediaIfNeeded().catch(() => {});
     await maybeAutoImportFacebookPhotos().catch(() => {});
     const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
-    const list = Array.isArray(gallery) && gallery.length > 0 ? gallery : DEFAULT_GALLERY;
+    const cleaned = Array.isArray(gallery)
+      ? gallery.filter((g) => !isUnsplashStockUrl(g?.imageUrl))
+      : [];
+    const list = cleaned.length > 0 ? cleaned : DEFAULT_GALLERY;
     const activeGallery = sortByOrder(list.filter((g) => g.status !== 'hidden'));
     return res.json({ success: true, data: activeGallery });
   })
@@ -142,9 +150,13 @@ router.get(
   '/carousel',
   asyncHandler(async (_req: Request, res: Response) => {
     setNoStore(res);
+    await cleanupStockMediaIfNeeded().catch(() => {});
     await maybeAutoImportFacebookPhotos().catch(() => {});
     const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
-    const list = Array.isArray(slides) && slides.length > 0 ? slides : DEFAULT_CAROUSEL;
+    const cleaned = Array.isArray(slides)
+      ? slides.filter((s) => !isUnsplashStockUrl(s?.imageUrl))
+      : [];
+    const list = cleaned.length > 0 ? cleaned : DEFAULT_CAROUSEL;
     const activeSlides = sortByOrder(list.filter((s) => s.status !== 'hidden'));
     return res.json({ success: true, data: activeSlides });
   })
@@ -165,6 +177,7 @@ router.get(
   '/stats',
   asyncHandler(async (_req: Request, res: Response) => {
     setNoStore(res);
+    await cleanupStockMediaIfNeeded().catch(() => {});
     const [programs, faculty, notifications, gallery, admissions, settings, college] = await Promise.all([
       readCollection<Program[]>('programs.json', DEFAULT_PROGRAMS),
       readCollection<Teacher[]>('faculty.json', DEFAULT_FACULTY),

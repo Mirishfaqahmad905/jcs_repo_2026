@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import path from 'node:path';
 import cors from 'cors';
 import { initializeSeedData, isServerlessEnv, getStorageMode } from './server/dataStore.js';
+import { getFacebookImportStatus } from './server/mediaImporter.js';
 import authRoutes from './server/routes/auth.routes.js';
 import publicRoutes from './server/routes/public.routes.js';
 import announcementsRoutes from './server/routes/announcements.routes.js';
@@ -59,13 +60,15 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
 });
 
 // Healthcheck (never exposes secrets)
-app.get('/api/health', (_req: Request, res: Response) => {
+app.get('/api/health', async (_req: Request, res: Response) => {
   res.set('Cache-Control', 'no-store');
+  const facebookImport = await getFacebookImportStatus();
   res.json({
     success: true,
     status: 'ok',
     college: 'Jamal College of Sciences, Mayar',
-    storage: getStorageMode()
+    storage: getStorageMode(),
+    facebookImport
   });
 });
 

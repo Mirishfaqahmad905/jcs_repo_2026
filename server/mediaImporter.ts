@@ -13,6 +13,13 @@ import { DEFAULT_GALLERY, DEFAULT_CAROUSEL } from '../src/data/defaults.js';
 import type { GalleryItem, CarouselSlide } from '../src/types.js';
 
 export const FACEBOOK_PAGE_URL = 'https://www.facebook.com/JCSmayar/photos';
+export const FACEBOOK_PAGE_CANDIDATE_URLS = [
+  'https://www.facebook.com/JCSmayar/photos',
+  'https://m.facebook.com/JCSmayar/photos',
+  'https://www.facebook.com/JCSmayar/'
+] as const;
+
+export const FACEBOOK_META_FILENAME = 'facebook-import-meta.json';
 export const FACEBOOK_SOURCE = 'facebook.com/JCSmayar';
 export const FACEBOOK_DEFAULT_CAPTION =
   'Jamal College of Sciences, Mayar — from our Facebook page';
@@ -20,30 +27,51 @@ export const MAX_FACEBOOK_PHOTOS = 60;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MIN_FACEBOOK_IMAGE_BYTES = 15 * 1024;
 const AUTO_IMPORT_COOLDOWN_MS = 10 * 60 * 1000;
-const FETCH_TIMEOUT_MS = 12_000;
+const PAGE_FETCH_TIMEOUT_MS = 3_500;
+const IMAGE_FETCH_TIMEOUT_MS = 6_000;
 const MAX_REDIRECTS = 5;
 
-const BROWSER_HEADERS: Record<string, string> = {
+const DESKTOP_BROWSER_HEADERS: Record<string, string> = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
   Accept:
     'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   'Accept-Language': 'en-US,en;q=0.9',
-  'Cache-Control': 'no-cache'
+  'Cache-Control': 'no-cache',
+  Pragma: 'no-cache',
+  'Sec-Fetch-Dest': 'document',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Site': 'none',
+  'Sec-Fetch-User': '?1',
+  'Upgrade-Insecure-Requests': '1'
+};
+
+const MOBILE_BROWSER_HEADERS: Record<string, string> = {
+  ...DESKTOP_BROWSER_HEADERS,
+  'User-Agent':
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36'
 };
 
 const IMAGE_HEADERS: Record<string, string> = {
-  'User-Agent': BROWSER_HEADERS['User-Agent'],
+  'User-Agent': DESKTOP_BROWSER_HEADERS['User-Agent'],
   Accept: 'image/avif,image/webp,image/jpeg,image/png,image/*,*/*;q=0.8',
   'Accept-Language': 'en-US,en;q=0.9'
 };
 
-export interface ImportMeta {
+export interface FacebookImportMeta {
   lastAttemptAt: string;
-  lastStatus: 'never' | 'ok' | 'blocked' | 'error' | 'skipped';
-  importedCount: number;
-  skippedCount: number;
-  lastMessage?: string;
+  imported: number;
+  skipped: number;
+  error: string;
+  lastStatus?: 'never' | 'ok' | 'blocked' | 'error';
+  discovered?: number;
+}
+
+export interface PublicFacebookImportStatus {
+  lastAttemptAt: string | null;
+  imported: number;
+  skipped: number;
+  error: string | null;
 }
 
 export interface FacebookImportResult {
@@ -59,6 +87,7 @@ export interface FacebookImportResult {
 
 export interface FacebookPhotoCandidate {
   url: string;
+  preferredUrl: string;
   photoId: string;
   score: number;
 }
@@ -72,21 +101,29 @@ interface MediaImporterDeps {
   fetchImpl?: FetchLike;
   dnsLookupImpl?: DnsLookupLike;
   minFacebookBytes?: number;
+  nowImpl?: () => number;
 }
 
 let testDeps: MediaImporterDeps | null = null;
 let inFlightAutoImport: Promise<FacebookImportResult | null> | null = null;
+let inFlightStockCleanup: Promise<void> | null = null;
 let lastAutoAttemptMemoryMs = 0;
 
 export function setMediaImporterDepsForTests(deps: MediaImporterDeps | null): void {
   testDeps = deps;
   inFlightAutoImport = null;
+  inFlightStockCleanup = null;
   lastAutoAttemptMemoryMs = 0;
 }
 
 export function resetAutoImportState(): void {
   inFlightAutoImport = null;
+  inFlightStockCleanup = null;
   lastAutoAttemptMemoryMs = 0;
+}
+
+function getNow(): number {
+  return testDeps?.nowImpl ? testDeps.nowImpl() : Date.now();
 }
 
 function getFetch(): FetchLike {
@@ -102,6 +139,60 @@ function getMinFacebookBytes(): number {
   return typeof testDeps?.minFacebookBytes === 'number'
     ? testDeps.minFacebookBytes
     : MIN_FACEBOOK_IMAGE_BYTES;
+}
+
+/* ==========================================================================
+   ONE-TIME UNSPLASH STOCK IMAGE CLEANUP MIGRATION
+   ========================================================================== */
+
+export function isUnsplashStockUrl(urlStr: unknown): boolean {
+  if (typeof urlStr !== 'string' || !urlStr.trim()) return false;
+  try {
+    const parsed = new URL(urlStr.trim());
+    const host = parsed.hostname.toLowerCase();
+    return host === 'images.unsplash.com' || host.endsWith('.unsplash.com');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Removes any legacy stock images (host images.unsplash.com / *.unsplash.com)
+ * from gallery.json and carousel.json, preserving all real/admin items and
+ * persisting the cleanup immediately so old Blob entries stay clean.
+ */
+export async function cleanupStockMediaIfNeeded(): Promise<void> {
+  if (inFlightStockCleanup) return inFlightStockCleanup;
+
+  const run = async (): Promise<void> => {
+    try {
+      const [gallery, carousel] = await Promise.all([
+        readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY),
+        readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL)
+      ]);
+
+      if (Array.isArray(gallery)) {
+        const cleanedGallery = gallery.filter((item) => !isUnsplashStockUrl(item?.imageUrl));
+        if (cleanedGallery.length !== gallery.length) {
+          await writeCollection<GalleryItem[]>('gallery.json', cleanedGallery);
+        }
+      }
+
+      if (Array.isArray(carousel)) {
+        const cleanedCarousel = carousel.filter((slide) => !isUnsplashStockUrl(slide?.imageUrl));
+        if (cleanedCarousel.length !== carousel.length) {
+          await writeCollection<CarouselSlide[]>('carousel.json', cleanedCarousel);
+        }
+      }
+    } catch {
+      // Never break gallery/carousel endpoints on cleanup failure
+    } finally {
+      inFlightStockCleanup = null;
+    }
+  };
+
+  inFlightStockCleanup = run();
+  return inFlightStockCleanup;
 }
 
 /* ==========================================================================
@@ -154,7 +245,6 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
     );
   }
 
-  // IPv6 checks
   const zoneIdx = ip.indexOf('%');
   const cleanIp = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
 
@@ -176,7 +266,6 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
     return true;
   }
 
-  // fc00::/7 (ULA), fe80::/10 (link-local), ff00::/8 (multicast), 2001:db8::/32 (docs)
   if (/^f[cd][0-9a-f]{2}:/.test(cleanIp) || cleanIp.startsWith('fc') || cleanIp.startsWith('fd')) {
     return true;
   }
@@ -196,17 +285,14 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
 function isDisallowedHostname(hostname: string): boolean {
   const lower = hostname.trim().toLowerCase().replace(/\.$/, '');
   if (!lower) return true;
-  if (
+  return (
     lower === 'localhost' ||
     lower.endsWith('.localhost') ||
     lower.endsWith('.local') ||
     lower.endsWith('.internal') ||
     lower.endsWith('.home.arpa') ||
     lower === 'metadata.google.internal'
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 export function isAllowedFacebookPageUrl(urlStr: string): boolean {
@@ -344,12 +430,10 @@ export function detectImageFormat(
 ): { ext: string; mime: string } | null {
   if (!buffer || buffer.length < 12) return null;
 
-  // JPEG: FF D8 FF
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return { ext: 'jpg', mime: 'image/jpeg' };
   }
 
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (
     buffer[0] === 0x89 &&
     buffer[1] === 0x50 &&
@@ -363,7 +447,6 @@ export function detectImageFormat(
     return { ext: 'png', mime: 'image/png' };
   }
 
-  // WEBP: RIFF....WEBP
   if (
     buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buffer.subarray(8, 12).toString('ascii') === 'WEBP'
@@ -371,7 +454,6 @@ export function detectImageFormat(
     return { ext: 'webp', mime: 'image/webp' };
   }
 
-  // GIF: GIF87a or GIF89a
   if (options?.allowGif) {
     const header = buffer.subarray(0, 6).toString('ascii');
     if (header === 'GIF87a' || header === 'GIF89a') {
@@ -431,7 +513,7 @@ export async function downloadAndValidateImage(
   }
 ): Promise<{ buffer: Buffer; mime: string; ext: string; finalUrl: string }> {
   const maxBytes = options.maxBytes ?? MAX_IMAGE_BYTES;
-  const timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? IMAGE_FETCH_TIMEOUT_MS;
 
   const { response, finalUrl } = await safeFetchWithRedirects(url, {
     headers: IMAGE_HEADERS,
@@ -462,7 +544,7 @@ export async function downloadAndValidateImage(
 }
 
 /* ==========================================================================
-   FACEBOOK HTML PARSING & DEDUPLICATION
+   FACEBOOK HTML PARSING, VARIANT SELECTION & CROP STRIPPING
    ========================================================================== */
 
 function decodeHtmlAndJsonEscapes(input: string): string {
@@ -473,23 +555,50 @@ function decodeHtmlAndJsonEscapes(input: string): string {
     .replace(/\\u003d/gi, '=')
     .replace(/\\u003f/gi, '?')
     .replace(/\\u003a/gi, ':')
+    .replace(/\\u003c/gi, '<')
+    .replace(/\\u003e/gi, '>')
     .replace(/\\\//g, '/')
     .replace(/&amp;/gi, '&')
-    .replace(/&#x2f;/gi, '/')
-    .replace(/&#47;/g, '/');
+    .replace(/&#0*38;/gi, '&')
+    .replace(/&#x0*26;/gi, '&')
+    .replace(/&#x0*2f;/gi, '/')
+    .replace(/&#0*47;/gi, '/')
+    .replace(/&#x0*3d;/gi, '=')
+    .replace(/&#0*61;/gi, '=');
+}
+
+/**
+ * Strips crop query params (`stp`, `cstp`, `ctp`) while preserving `oh`/`oe`
+ * auth tokens and `_nc_*` query parameters so largest resolution can be tried first.
+ */
+export function stripCropParams(urlStr: string): string {
+  try {
+    const parsed = new URL(urlStr);
+    const hasCrop =
+      parsed.searchParams.has('stp') ||
+      parsed.searchParams.has('cstp') ||
+      parsed.searchParams.has('ctp');
+    if (!hasCrop) return urlStr;
+    parsed.searchParams.delete('stp');
+    parsed.searchParams.delete('cstp');
+    parsed.searchParams.delete('ctp');
+    return parsed.toString();
+  } catch {
+    return urlStr;
+  }
 }
 
 function isLikelyTinyOrChromeImage(urlStr: string): boolean {
   const lower = urlStr.toLowerCase();
   if (lower.includes('static.xx.fbcdn.net')) return true;
   if (lower.includes('t1.30497-1')) return true; // default silhouette avatar
+  if (lower.includes('t39.30808-1')) return true; // profile avatar directory
   if (lower.includes('rsrc.php')) return true;
   if (lower.includes('emoji.php')) return true;
   if (lower.includes('/cp0/') && /_(?:s|p)(?:50|60|64|75|80|100|120|130|160)x/.test(lower)) {
     return true;
   }
 
-  // Detect small resize directives like p50x50, s160x160, s200x200, dst-jpg_p100
   const dimMatch = lower.match(/(?:^|[/_.-])([sp])(\d{2,4})x(\d{2,4})(?:[/_.-]|$)/);
   if (dimMatch) {
     const w = Number(dimMatch[2]);
@@ -499,7 +608,7 @@ function isLikelyTinyOrChromeImage(urlStr: string): boolean {
     }
   }
 
-  if (/dst-jpg_[sp](?:50|60|64|75|80|100|110|120|130|160|200)(?:[^0-9]|$)/.test(lower)) {
+  if (/dst-jpg_[sp](?:50|60|64|75|80|100|110|120|130|160|200|240)(?:[^0-9]|$)/.test(lower)) {
     return true;
   }
 
@@ -510,7 +619,6 @@ function extractPhotoIdFromUrl(urlStr: string): string {
   try {
     const parsed = new URL(urlStr);
     const filename = path.basename(parsed.pathname);
-    // Standard Facebook photo naming: <prefix>_<photoId>_<suffix>_[no].jpg
     const fbMatch = filename.match(/(\d{6,24})_(\d{6,24})_(\d{6,24})_[no]/i);
     if (fbMatch) {
       return fbMatch[2];
@@ -530,7 +638,9 @@ function scoreCandidateUrl(urlStr: string): number {
   let score = 0;
 
   if (lower.includes('t39.30808')) score += 1000;
-  if (!lower.includes('stp=')) score += 300; // un-cropped / full-size version
+  if (!lower.includes('stp=') && !lower.includes('cstp=') && !lower.includes('ctp=')) {
+    score += 300;
+  }
 
   const dimMatch = lower.match(/(?:^|[/_.-])([sp])(\d{2,4})x(\d{2,4})(?:[/_.-]|$)/);
   if (dimMatch) {
@@ -562,7 +672,6 @@ export function extractFacebookPhotoCandidates(rawHtml: string): FacebookPhotoCa
     if (!isAllowedFbcdnImageUrl(cleaned)) continue;
     if (isLikelyTinyOrChromeImage(cleaned)) continue;
 
-    // Require a photo-like extension or fbcdn path token
     if (!/\.(?:jpe?g|png|webp)(?:$|\?)/i.test(cleaned)) continue;
 
     const photoId = extractPhotoIdFromUrl(cleaned);
@@ -571,9 +680,19 @@ export function extractFacebookPhotoCandidates(rawHtml: string): FacebookPhotoCa
 
     if (!existing) {
       order.push(photoId);
-      bestById.set(photoId, { url: cleaned, photoId, score });
+      bestById.set(photoId, {
+        url: cleaned,
+        preferredUrl: stripCropParams(cleaned),
+        photoId,
+        score
+      });
     } else if (score > existing.score) {
-      bestById.set(photoId, { url: cleaned, photoId, score });
+      bestById.set(photoId, {
+        url: cleaned,
+        preferredUrl: stripCropParams(cleaned),
+        photoId,
+        score
+      });
     }
   }
 
@@ -581,13 +700,29 @@ export function extractFacebookPhotoCandidates(rawHtml: string): FacebookPhotoCa
     .map((id) => bestById.get(id)!)
     .filter(Boolean);
 
-  // Prefer t39.30808 photos when present; otherwise keep remaining valid scontent photos
   const t39Only = all.filter((c) => c.url.includes('t39.30808'));
   return t39Only.length > 0 ? t39Only : all;
 }
 
+function isLoginWallResponse(finalUrl: string, html: string): boolean {
+  const lowerUrl = finalUrl.toLowerCase();
+  if (lowerUrl.includes('/login') || lowerUrl.includes('/checkpoint')) {
+    return true;
+  }
+  const lower = html.toLowerCase();
+  if (
+    lower.includes('you must log in to continue') ||
+    lower.includes('log in to facebook') ||
+    lower.includes('id="login_form"') ||
+    lower.includes('action="/login')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /* ==========================================================================
-   HELPERS FOR ORDER & SAFE PERSISTENCE
+   META PERSISTENCE & PUBLIC STATUS (NO SECRETS)
    ========================================================================== */
 
 function getNextOrder(items: Array<{ order?: number }>): number {
@@ -600,9 +735,28 @@ function getNextOrder(items: Array<{ order?: number }>): number {
   return max + 1;
 }
 
-async function saveImportMeta(meta: ImportMeta): Promise<void> {
-  lastAutoAttemptMemoryMs = Date.now();
-  await writeCollection<ImportMeta>('gallery-import-meta.json', meta).catch(() => {});
+async function saveImportMeta(meta: FacebookImportMeta): Promise<void> {
+  lastAutoAttemptMemoryMs = getNow();
+  await writeCollection<FacebookImportMeta>(FACEBOOK_META_FILENAME, meta).catch(() => {});
+}
+
+export async function getFacebookImportStatus(): Promise<PublicFacebookImportStatus> {
+  try {
+    const meta = await readCollection<FacebookImportMeta>(FACEBOOK_META_FILENAME, {
+      lastAttemptAt: '',
+      imported: 0,
+      skipped: 0,
+      error: '',
+      lastStatus: 'never'
+    });
+    const lastAttemptAt = meta?.lastAttemptAt ? String(meta.lastAttemptAt) : null;
+    const imported = typeof meta?.imported === 'number' && Number.isFinite(meta.imported) ? meta.imported : 0;
+    const skipped = typeof meta?.skipped === 'number' && Number.isFinite(meta.skipped) ? meta.skipped : 0;
+    const error = meta?.error ? cleanString(meta.error, 400) : null;
+    return { lastAttemptAt, imported, skipped, error };
+  } catch {
+    return { lastAttemptAt: null, imported: 0, skipped: 0, error: null };
+  }
 }
 
 function makeId(prefix: string): string {
@@ -610,8 +764,85 @@ function makeId(prefix: string): string {
 }
 
 /* ==========================================================================
-   PUBLIC IMPORT OPERATIONS
+   FACEBOOK FETCH & IMPORT OPERATIONS
    ========================================================================== */
+
+async function fetchFacebookPhotoCandidatesMultiUrl(maxPhotos: number): Promise<{
+  candidates: FacebookPhotoCandidate[];
+  errorSummary: string;
+}> {
+  const attemptDiagnostics: string[] = [];
+
+  for (const targetUrl of FACEBOOK_PAGE_CANDIDATE_URLS) {
+    const isMobile = targetUrl.startsWith('https://m.facebook.com');
+    const label = targetUrl.replace(/^https:\/\//, '');
+
+    try {
+      const { response, finalUrl } = await safeFetchWithRedirects(targetUrl, {
+        headers: isMobile ? MOBILE_BROWSER_HEADERS : DESKTOP_BROWSER_HEADERS,
+        timeoutMs: PAGE_FETCH_TIMEOUT_MS,
+        validateUrl: async (u) => {
+          if (!isAllowedFacebookPageUrl(u)) {
+            throw new Error('Blocked redirect outside facebook.com.');
+          }
+        }
+      });
+
+      if (!response.ok) {
+        attemptDiagnostics.push(`${label}: HTTP ${response.status}`);
+        continue;
+      }
+
+      const html = await response.text();
+      const candidates = extractFacebookPhotoCandidates(html).slice(0, maxPhotos);
+      if (candidates.length > 0) {
+        return { candidates, errorSummary: '' };
+      }
+
+      if (isLoginWallResponse(finalUrl, html)) {
+        attemptDiagnostics.push(`${label}: login wall detected`);
+      } else {
+        attemptDiagnostics.push(`${label}: no downloadable photo URLs found`);
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'network error';
+      attemptDiagnostics.push(`${label}: ${reason}`);
+    }
+  }
+
+  return {
+    candidates: [],
+    errorSummary: `Facebook did not expose downloadable photos (${attemptDiagnostics.join('; ')}).`
+  };
+}
+
+async function downloadFacebookCandidateImage(candidate: FacebookPhotoCandidate) {
+  const urlsToTry =
+    candidate.preferredUrl && candidate.preferredUrl !== candidate.url
+      ? [candidate.preferredUrl, candidate.url]
+      : [candidate.url];
+
+  let lastErr: unknown;
+  for (const target of urlsToTry) {
+    try {
+      return await downloadAndValidateImage(target, {
+        maxBytes: MAX_IMAGE_BYTES,
+        minBytes: getMinFacebookBytes(),
+        timeoutMs: IMAGE_FETCH_TIMEOUT_MS,
+        allowGif: false,
+        validateUrl: async (u) => {
+          if (!isAllowedFbcdnImageUrl(u)) {
+            throw new Error('Blocked redirect outside fbcdn.net.');
+          }
+        }
+      });
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  throw lastErr instanceof Error ? lastErr : new Error('Failed to download Facebook image.');
+}
 
 export async function importPhotosFromFacebook(options?: {
   force?: boolean;
@@ -619,8 +850,12 @@ export async function importPhotosFromFacebook(options?: {
 }): Promise<FacebookImportResult> {
   const maxPhotos = Math.min(Math.max(options?.maxPhotos ?? MAX_FACEBOOK_PHOTOS, 1), MAX_FACEBOOK_PHOTOS);
 
+  await cleanupStockMediaIfNeeded();
+
   const existingGallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
-  const galleryList = Array.isArray(existingGallery) ? [...existingGallery] : [];
+  const galleryList = Array.isArray(existingGallery)
+    ? existingGallery.filter((item) => !isUnsplashStockUrl(item?.imageUrl))
+    : [];
 
   if (!hasBlobToken()) {
     return {
@@ -636,72 +871,16 @@ export async function importPhotosFromFacebook(options?: {
     };
   }
 
-  let html = '';
-  try {
-    const { response } = await safeFetchWithRedirects(FACEBOOK_PAGE_URL, {
-      headers: BROWSER_HEADERS,
-      timeoutMs: FETCH_TIMEOUT_MS,
-      validateUrl: async (u) => {
-        if (!isAllowedFacebookPageUrl(u)) {
-          throw new Error('Blocked redirect outside facebook.com.');
-        }
-      }
-    });
-
-    if (!response.ok) {
-      const msg = `Facebook returned HTTP ${response.status}. You can still upload photos or paste image URLs from the Admin Gallery tab.`;
-      await saveImportMeta({
-        lastAttemptAt: new Date().toISOString(),
-        lastStatus: 'blocked',
-        importedCount: 0,
-        skippedCount: 0,
-        lastMessage: msg
-      });
-      return {
-        ok: false,
-        blocked: true,
-        imported: 0,
-        skipped: 0,
-        discovered: 0,
-        total: galleryList.length,
-        errors: [msg],
-        message: msg
-      };
-    }
-
-    html = await response.text();
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : 'Network error';
-    const msg = `Could not reach Facebook right now (${reason}). Existing gallery photos were kept unchanged.`;
-    await saveImportMeta({
-      lastAttemptAt: new Date().toISOString(),
-      lastStatus: 'blocked',
-      importedCount: 0,
-      skippedCount: 0,
-      lastMessage: msg
-    });
-    return {
-      ok: false,
-      blocked: true,
-      imported: 0,
-      skipped: 0,
-      discovered: 0,
-      total: galleryList.length,
-      errors: [msg],
-      message: msg
-    };
-  }
-
-  const candidates = extractFacebookPhotoCandidates(html).slice(0, maxPhotos);
+  const { candidates, errorSummary } = await fetchFacebookPhotoCandidatesMultiUrl(maxPhotos);
   if (candidates.length === 0) {
-    const msg =
-      'Facebook did not expose downloadable photos to this server request. Use "Upload Photo" or "Import photo from URL" in Admin Gallery to add photos.';
+    const cleanError = cleanString(errorSummary, 400);
     await saveImportMeta({
-      lastAttemptAt: new Date().toISOString(),
+      lastAttemptAt: new Date(getNow()).toISOString(),
+      imported: 0,
+      skipped: 0,
+      error: cleanError,
       lastStatus: 'blocked',
-      importedCount: 0,
-      skippedCount: 0,
-      lastMessage: msg
+      discovered: 0
     });
     return {
       ok: false,
@@ -710,13 +889,15 @@ export async function importPhotosFromFacebook(options?: {
       skipped: 0,
       discovered: 0,
       total: galleryList.length,
-      errors: [],
-      message: msg
+      errors: [cleanError],
+      message: `${cleanError} Use "Upload Photo" or "Import photo from URL" in Admin Gallery to add photos.`
     };
   }
 
   const existingCarousel = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
-  const carouselList = Array.isArray(existingCarousel) ? [...existingCarousel] : [];
+  const carouselList = Array.isArray(existingCarousel)
+    ? existingCarousel.filter((slide) => !isUnsplashStockUrl(slide?.imageUrl))
+    : [];
 
   const existingFbIds = new Set(
     galleryList
@@ -736,82 +917,99 @@ export async function importPhotosFromFacebook(options?: {
   const errors: string[] = [];
   const today = new Date().toISOString().split('T')[0];
 
+  const pendingCandidates: FacebookPhotoCandidate[] = [];
+  const seenCandidateIds = new Set<string>();
   for (const candidate of candidates) {
-    if (existingFbIds.has(candidate.photoId)) {
+    if (existingFbIds.has(candidate.photoId) || seenCandidateIds.has(candidate.photoId)) {
       skipped += 1;
       continue;
     }
+    seenCandidateIds.add(candidate.photoId);
+    pendingCandidates.push(candidate);
+  }
 
-    try {
-      const downloaded = await downloadAndValidateImage(candidate.url, {
-        maxBytes: MAX_IMAGE_BYTES,
-        minBytes: getMinFacebookBytes(),
-        timeoutMs: FETCH_TIMEOUT_MS,
-        allowGif: false,
-        validateUrl: async (u) => {
-          if (!isAllowedFbcdnImageUrl(u)) {
-            throw new Error('Blocked redirect outside fbcdn.net.');
+  // Download and upload in ordered batches of 4 for serverless speed while preserving order
+  const BATCH_SIZE = 4;
+  for (let i = 0; i < pendingCandidates.length; i += BATCH_SIZE) {
+    const batch = pendingCandidates.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(
+      batch.map(async (candidate) => {
+        try {
+          const downloaded = await downloadFacebookCandidateImage(candidate);
+          const fixedFilename = `facebook-${candidate.photoId}.${downloaded.ext}`;
+          const uploadRes = await uploadImageToBlob(
+            'gallery',
+            fixedFilename,
+            downloaded.buffer,
+            downloaded.mime,
+            { fixedPathname: fixedFilename, allowOverwrite: false }
+          );
+
+          if (!uploadRes.ok || !uploadRes.url) {
+            return {
+              ok: false as const,
+              skipped: false as const,
+              photoId: candidate.photoId,
+              error: `Photo ${candidate.photoId}: ${uploadRes.error || 'Upload failed.'}`
+            };
           }
+
+          return {
+            ok: true as const,
+            photoId: candidate.photoId,
+            url: uploadRes.url
+          };
+        } catch (err) {
+          return {
+            ok: false as const,
+            skipped: true as const,
+            photoId: candidate.photoId,
+            error: `Photo ${candidate.photoId}: ${err instanceof Error ? err.message : 'Skipped.'}`
+          };
         }
-      });
+      })
+    );
 
-      const fixedFilename = `facebook-${candidate.photoId}.${downloaded.ext}`;
-      const uploadRes = await uploadImageToBlob(
-        'gallery',
-        fixedFilename,
-        downloaded.buffer,
-        downloaded.mime,
-        { fixedPathname: fixedFilename, allowOverwrite: false }
-      );
-
-      if (!uploadRes.ok || !uploadRes.url) {
-        errors.push(`Photo ${candidate.photoId}: ${uploadRes.error || 'Upload failed.'}`);
+    for (const res of batchResults) {
+      if (!res.ok) {
+        if (res.skipped) skipped += 1;
+        if (errors.length < 5) errors.push(res.error);
         continue;
       }
 
-      const galleryId = `gal-fb-${candidate.photoId}`;
-      const newGalleryItem: GalleryItem = {
+      const galleryId = `gal-fb-${res.photoId}`;
+      galleryList.push({
         id: galleryId,
         title: FACEBOOK_DEFAULT_CAPTION,
         description: `Imported from ${FACEBOOK_SOURCE}`,
-        imageUrl: uploadRes.url,
+        imageUrl: res.url,
         category: 'Facebook',
         status: 'active',
         date: today,
         source: FACEBOOK_SOURCE,
         order: nextGalleryOrder++,
-        facebookPhotoId: candidate.photoId,
+        facebookPhotoId: res.photoId,
         addToCarousel: true
-      };
+      });
+      existingFbIds.add(res.photoId);
 
-      galleryList.push(newGalleryItem);
-      existingFbIds.add(candidate.photoId);
-
-      if (!existingCarouselFbIds.has(candidate.photoId)) {
-        const newSlide: CarouselSlide = {
-          id: `slide-fb-${candidate.photoId}`,
+      if (!existingCarouselFbIds.has(res.photoId)) {
+        carouselList.push({
+          id: `slide-fb-${res.photoId}`,
           title: 'Jamal College of Sciences, Mayar',
           subtitle: FACEBOOK_DEFAULT_CAPTION,
-          imageUrl: uploadRes.url,
+          imageUrl: res.url,
           badge: 'From Facebook',
           status: 'active',
           order: nextCarouselOrder++,
           source: FACEBOOK_SOURCE,
-          facebookPhotoId: candidate.photoId,
+          facebookPhotoId: res.photoId,
           galleryId
-        };
-        carouselList.push(newSlide);
-        existingCarouselFbIds.add(candidate.photoId);
+        });
+        existingCarouselFbIds.add(res.photoId);
       }
 
       imported += 1;
-    } catch (err) {
-      skipped += 1;
-      if (errors.length < 5) {
-        errors.push(
-          `Photo ${candidate.photoId}: ${err instanceof Error ? err.message : 'Skipped.'}`
-        );
-      }
     }
   }
 
@@ -834,11 +1032,12 @@ export async function importPhotosFromFacebook(options?: {
         : 'No new downloadable photos were found.';
 
   await saveImportMeta({
-    lastAttemptAt: new Date().toISOString(),
+    lastAttemptAt: new Date(getNow()).toISOString(),
+    imported,
+    skipped,
+    error: imported === 0 && errors.length > 0 ? cleanString(errors[0], 400) : '',
     lastStatus: 'ok',
-    importedCount: imported,
-    skippedCount: skipped,
-    lastMessage: message
+    discovered: candidates.length
   });
 
   return {
@@ -854,46 +1053,47 @@ export async function importPhotosFromFacebook(options?: {
 }
 
 /**
- * Lazy, idempotent auto-import triggered on first GET /api/gallery or GET /api/carousel
- * when Blob storage is configured and no Facebook-sourced photos exist yet.
- * Cooldown prevents hammering Facebook if requests fail or get blocked.
+ * Lazy, idempotent auto-import triggered on GET /api/gallery or GET /api/carousel
+ * when Blob storage is configured and no Facebook-sourced photos exist yet (even if
+ * gallery.json already exists in Blob). Retries blocked/failed attempts after 10 minutes.
  */
 export async function maybeAutoImportFacebookPhotos(): Promise<FacebookImportResult | null> {
   if (!hasBlobToken()) return null;
   if (inFlightAutoImport) return inFlightAutoImport;
 
-  if (Date.now() - lastAutoAttemptMemoryMs < AUTO_IMPORT_COOLDOWN_MS) {
-    return null;
-  }
-
   const run = async (): Promise<FacebookImportResult | null> => {
     try {
+      await cleanupStockMediaIfNeeded();
+
       const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
       const list = Array.isArray(gallery) ? gallery : [];
       if (list.some((item) => item.source === FACEBOOK_SOURCE)) {
-        lastAutoAttemptMemoryMs = Date.now();
+        lastAutoAttemptMemoryMs = getNow();
         return null;
       }
 
-      const meta = await readCollection<ImportMeta>('gallery-import-meta.json', {
+      const meta = await readCollection<FacebookImportMeta>(FACEBOOK_META_FILENAME, {
         lastAttemptAt: '',
-        lastStatus: 'never',
-        importedCount: 0,
-        skippedCount: 0
+        imported: 0,
+        skipped: 0,
+        error: '',
+        lastStatus: 'never'
       });
 
+      const nowMs = getNow();
       if (meta?.lastAttemptAt) {
         const lastMs = Date.parse(meta.lastAttemptAt);
-        if (Number.isFinite(lastMs) && Date.now() - lastMs < AUTO_IMPORT_COOLDOWN_MS) {
-          lastAutoAttemptMemoryMs = lastMs;
+        if (Number.isFinite(lastMs) && nowMs - lastMs < AUTO_IMPORT_COOLDOWN_MS) {
           return null;
         }
+      } else if (lastAutoAttemptMemoryMs > 0 && nowMs - lastAutoAttemptMemoryMs < AUTO_IMPORT_COOLDOWN_MS) {
+        return null;
       }
 
-      lastAutoAttemptMemoryMs = Date.now();
+      lastAutoAttemptMemoryMs = nowMs;
       return await importPhotosFromFacebook({ maxPhotos: MAX_FACEBOOK_PHOTOS });
     } catch {
-      lastAutoAttemptMemoryMs = Date.now();
+      lastAutoAttemptMemoryMs = getNow();
       return null;
     } finally {
       inFlightAutoImport = null;
@@ -943,7 +1143,7 @@ export async function importPhotoFromUrl(input: {
   try {
     downloaded = await downloadAndValidateImage(validatedUrl.toString(), {
       maxBytes: MAX_IMAGE_BYTES,
-      timeoutMs: FETCH_TIMEOUT_MS,
+      timeoutMs: IMAGE_FETCH_TIMEOUT_MS,
       allowGif: true,
       validateUrl: async (u) => {
         await assertSafePublicUrl(u);

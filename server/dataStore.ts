@@ -146,12 +146,14 @@ export function getBundledDefault<T>(filename: string, fallback: T): T {
     case 'announcements.json':
     case 'announcement-applications.json':
       return cloneValue(DEFAULT_INQUIRIES) as unknown as T;
+    case 'facebook-import-meta.json':
     case 'gallery-import-meta.json':
       return {
         lastAttemptAt: '',
-        lastStatus: 'never',
-        importedCount: 0,
-        skippedCount: 0
+        imported: 0,
+        skipped: 0,
+        error: '',
+        lastStatus: 'never'
       } as unknown as T;
     default:
       return cloneValue(fallback);
