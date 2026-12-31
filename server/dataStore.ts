@@ -149,7 +149,9 @@ export function getBundledDefault<T>(filename: string, fallback: T): T {
     case 'facebook-import-meta.json':
     case 'gallery-import-meta.json':
       return {
+        importVersion: 0,
         lastAttemptAt: '',
+        found: 0,
         imported: 0,
         skipped: 0,
         error: '',

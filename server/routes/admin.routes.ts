@@ -466,6 +466,7 @@ router.post(
     return res.status(200).json({
       success: result.ok,
       blocked: result.blocked,
+      found: result.found,
       imported: result.imported,
       skipped: result.skipped,
       discovered: result.discovered,

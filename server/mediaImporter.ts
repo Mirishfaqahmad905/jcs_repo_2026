@@ -12,6 +12,7 @@ import { cleanString } from './validation.js';
 import { DEFAULT_GALLERY, DEFAULT_CAROUSEL } from '../src/data/defaults.js';
 import type { GalleryItem, CarouselSlide } from '../src/types.js';
 
+export const FACEBOOK_IMPORT_VERSION = 2;
 export const FACEBOOK_PAGE_URL = 'https://www.facebook.com/JCSmayar/photos';
 export const FACEBOOK_PAGE_CANDIDATE_URLS = [
   'https://www.facebook.com/JCSmayar/photos',
@@ -25,7 +26,9 @@ export const FACEBOOK_DEFAULT_CAPTION =
   'Jamal College of Sciences, Mayar — from our Facebook page';
 export const MAX_FACEBOOK_PHOTOS = 60;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-export const MIN_FACEBOOK_IMAGE_BYTES = 15 * 1024;
+export const HARD_MIN_ICON_BYTES = 10 * 1024; // True icons (< 10 KB) always skipped
+export const RELAXED_MIN_PHOTO_BYTES = 15 * 1024; // >= 15 KB accepted regardless of dimensions
+export const MIN_PHOTO_LONGEST_SIDE_PX = 400; // >= 400px accepted even if 10–14.9 KB
 const AUTO_IMPORT_COOLDOWN_MS = 10 * 60 * 1000;
 const PAGE_FETCH_TIMEOUT_MS = 3_500;
 const IMAGE_FETCH_TIMEOUT_MS = 6_000;
@@ -59,16 +62,18 @@ const IMAGE_HEADERS: Record<string, string> = {
 };
 
 export interface FacebookImportMeta {
+  importVersion: number;
   lastAttemptAt: string;
+  found: number;
   imported: number;
   skipped: number;
   error: string;
   lastStatus?: 'never' | 'ok' | 'blocked' | 'error';
-  discovered?: number;
 }
 
 export interface PublicFacebookImportStatus {
   lastAttemptAt: string | null;
+  found: number;
   imported: number;
   skipped: number;
   error: string | null;
@@ -77,6 +82,7 @@ export interface PublicFacebookImportStatus {
 export interface FacebookImportResult {
   ok: boolean;
   blocked: boolean;
+  found: number;
   imported: number;
   skipped: number;
   discovered: number;
@@ -88,6 +94,7 @@ export interface FacebookImportResult {
 export interface FacebookPhotoCandidate {
   url: string;
   preferredUrl: string;
+  variantUrls: string[];
   photoId: string;
   score: number;
 }
@@ -135,12 +142,6 @@ function getDnsLookup(): DnsLookupLike {
   return (hostname: string) => dns.lookup(hostname, { all: true, verbatim: true });
 }
 
-function getMinFacebookBytes(): number {
-  return typeof testDeps?.minFacebookBytes === 'number'
-    ? testDeps.minFacebookBytes
-    : MIN_FACEBOOK_IMAGE_BYTES;
-}
-
 /* ==========================================================================
    ONE-TIME UNSPLASH STOCK IMAGE CLEANUP MIGRATION
    ========================================================================== */
@@ -156,11 +157,6 @@ export function isUnsplashStockUrl(urlStr: unknown): boolean {
   }
 }
 
-/**
- * Removes any legacy stock images (host images.unsplash.com / *.unsplash.com)
- * from gallery.json and carousel.json, preserving all real/admin items and
- * persisting the cleanup immediately so old Blob entries stay clean.
- */
 export async function cleanupStockMediaIfNeeded(): Promise<void> {
   if (inFlightStockCleanup) return inFlightStockCleanup;
 
@@ -421,7 +417,7 @@ async function safeFetchWithRedirects(
 }
 
 /* ==========================================================================
-   IMAGE VALIDATION & DOWNLOAD
+   IMAGE MAGIC BYTES, DIMENSION PARSING & DOWNLOAD
    ========================================================================== */
 
 export function detectImageFormat(
@@ -462,6 +458,129 @@ export function detectImageFormat(
   }
 
   return null;
+}
+
+export function getImageDimensions(buffer: Buffer): { width: number; height: number } | null {
+  if (!buffer || buffer.length < 12) return null;
+
+  // PNG: width @ 16..19, height @ 20..23
+  if (
+    buffer.length >= 24 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    const width = buffer.readUInt32BE(16);
+    const height = buffer.readUInt32BE(20);
+    if (width > 0 && height > 0) return { width, height };
+    return null;
+  }
+
+  // WEBP
+  if (
+    buffer.length >= 30 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    const chunkType = buffer.subarray(12, 16).toString('ascii');
+    if (chunkType === 'VP8X' && buffer.length >= 30) {
+      const width = 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16));
+      const height = 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16));
+      if (width > 0 && height > 0) return { width, height };
+    } else if (chunkType === 'VP8L' && buffer.length >= 25) {
+      const bits = buffer.readUInt32LE(21);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      if (width > 0 && height > 0) return { width, height };
+    } else if (chunkType === 'VP8 ' && buffer.length >= 30) {
+      if (buffer[23] === 0x9d && buffer[24] === 0x01 && buffer[25] === 0x2a) {
+        const width = buffer.readUInt16LE(26) & 0x3fff;
+        const height = buffer.readUInt16LE(28) & 0x3fff;
+        if (width > 0 && height > 0) return { width, height };
+      }
+    }
+    return null;
+  }
+
+  // JPEG SOF markers
+  if (buffer[0] === 0xff && buffer[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 4 <= buffer.length) {
+      if (buffer[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      while (offset < buffer.length && buffer[offset] === 0xff) {
+        offset += 1;
+      }
+      if (offset >= buffer.length) break;
+      const marker = buffer[offset];
+      offset += 1;
+
+      if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+
+      if (offset + 2 > buffer.length) break;
+      const segLen = buffer.readUInt16BE(offset);
+      if (segLen < 2 || offset + segLen > buffer.length) break;
+
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf);
+
+      if (isSof && offset + 7 <= buffer.length) {
+        const height = buffer.readUInt16BE(offset + 3);
+        const width = buffer.readUInt16BE(offset + 5);
+        if (width > 0 && height > 0) return { width, height };
+        break;
+      }
+      offset += segLen;
+    }
+  }
+
+  return null;
+}
+
+export function isAcceptableFacebookPhotoBuffer(
+  buffer: Buffer,
+  options?: { overrideMinBytes?: number }
+): { ok: true } | { ok: false; reason: string } {
+  if (typeof options?.overrideMinBytes === 'number') {
+    if (buffer.length < options.overrideMinBytes) {
+      return {
+        ok: false,
+        reason: 'Image is too small and appears to be a thumbnail or icon.'
+      };
+    }
+    return { ok: true };
+  }
+
+  // Always skip true icons (< 10 KB)
+  if (buffer.length < HARD_MIN_ICON_BYTES) {
+    return {
+      ok: false,
+      reason: `Image is too small (${Math.round(buffer.length / 1024)}KB < 10KB) and appears to be an icon.`
+    };
+  }
+
+  // Accept >= 15 KB unconditionally
+  if (buffer.length >= RELAXED_MIN_PHOTO_BYTES) {
+    return { ok: true };
+  }
+
+  // Accept 10–14.9 KB if known longest side >= 400px
+  const dims = getImageDimensions(buffer);
+  if (dims && Math.max(dims.width, dims.height) >= MIN_PHOTO_LONGEST_SIDE_PX) {
+    return { ok: true };
+  }
+
+  return {
+    ok: false,
+    reason: 'Image is too small and appears to be a thumbnail or icon.'
+  };
 }
 
 async function readResponseWithCap(res: Response, maxBytes: number): Promise<Buffer> {
@@ -508,6 +627,7 @@ export async function downloadAndValidateImage(
     maxBytes?: number;
     timeoutMs?: number;
     minBytes?: number;
+    facebookSizeCheck?: boolean;
     allowGif?: boolean;
     validateUrl: (u: string) => Promise<void>;
   }
@@ -531,33 +651,48 @@ export async function downloadAndValidateImage(
   }
 
   const buffer = await readResponseWithCap(response, maxBytes);
-  if (options.minBytes && buffer.length < options.minBytes) {
-    throw new Error('Image is too small and appears to be a thumbnail or icon.');
-  }
-
   const format = detectImageFormat(buffer, { allowGif: options.allowGif ?? true });
   if (!format) {
     throw new Error('Unsupported or invalid image file content (only JPG, PNG, WEBP, GIF allowed).');
+  }
+
+  if (options.facebookSizeCheck) {
+    const sizeCheck = isAcceptableFacebookPhotoBuffer(buffer, {
+      overrideMinBytes: options.minBytes
+    });
+    if (sizeCheck.ok === false) {
+      throw new Error(sizeCheck.reason);
+    }
+  } else if (options.minBytes && buffer.length < options.minBytes) {
+    throw new Error('Image is too small and appears to be a thumbnail or icon.');
   }
 
   return { buffer, mime: format.mime, ext: format.ext, finalUrl };
 }
 
 /* ==========================================================================
-   FACEBOOK HTML PARSING, VARIANT SELECTION & CROP STRIPPING
+   FACEBOOK HTML / RELAY JSON PARSING, VARIANT SELECTION & SIZE UPGRADES
    ========================================================================== */
 
-function decodeHtmlAndJsonEscapes(input: string): string {
+const JSON_HEX_MAP: Record<string, string> = {
+  u0025: '%',
+  u0026: '&',
+  u002f: '/',
+  u003d: '=',
+  u003f: '?',
+  u003a: ':',
+  u003c: '<',
+  u003e: '>'
+};
+
+function decodeHtmlAndJsonEscapesOnce(input: string): string {
   return input
-    .replace(/\\u0025/gi, '%')
-    .replace(/\\u0026/gi, '&')
-    .replace(/\\u002f/gi, '/')
-    .replace(/\\u003d/gi, '=')
-    .replace(/\\u003f/gi, '?')
-    .replace(/\\u003a/gi, ':')
-    .replace(/\\u003c/gi, '<')
-    .replace(/\\u003e/gi, '>')
-    .replace(/\\\//g, '/')
+    .replace(/\\(\\|\/|"|u00(?:25|26|2f|3d|3f|3a|3c|3e))/gi, (_m, seq: string) => {
+      if (seq === '\\') return '\\';
+      if (seq === '/') return '/';
+      if (seq === '"') return '"';
+      return JSON_HEX_MAP[seq.toLowerCase()] ?? _m;
+    })
     .replace(/&amp;/gi, '&')
     .replace(/&#0*38;/gi, '&')
     .replace(/&#x0*26;/gi, '&')
@@ -567,21 +702,63 @@ function decodeHtmlAndJsonEscapes(input: string): string {
     .replace(/&#0*61;/gi, '=');
 }
 
-/**
- * Strips crop query params (`stp`, `cstp`, `ctp`) while preserving `oh`/`oe`
- * auth tokens and `_nc_*` query parameters so largest resolution can be tried first.
- */
+function decodeHtmlAndJsonEscapes(input: string): string {
+  // Up to 3 atomic passes handle single- and doubly/triply-escaped Relay / __bbox JSON strings cleanly
+  let current = input;
+  for (let i = 0; i < 3; i += 1) {
+    const next = decodeHtmlAndJsonEscapesOnce(current);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
 export function stripCropParams(urlStr: string): string {
   try {
     const parsed = new URL(urlStr);
-    const hasCrop =
+    const hadCrop =
       parsed.searchParams.has('stp') ||
       parsed.searchParams.has('cstp') ||
       parsed.searchParams.has('ctp');
-    if (!hasCrop) return urlStr;
+    if (!hadCrop) return urlStr;
     parsed.searchParams.delete('stp');
     parsed.searchParams.delete('cstp');
     parsed.searchParams.delete('ctp');
+    return parsed.toString();
+  } catch {
+    return urlStr;
+  }
+}
+
+export function rewriteUrlForLargerImage(urlStr: string): string {
+  try {
+    const parsed = new URL(urlStr);
+    parsed.searchParams.delete('ctp');
+    parsed.searchParams.delete('cstp');
+
+    const stp = parsed.searchParams.get('stp');
+    if (stp) {
+      let nextStp = stp
+        .replace(/(?:^|_)c\d+(?:\.\d+)?[a-z]*(?:\.\d+[a-z]*)*_/gi, '_')
+        .replace(/^_+|_+$/g, '');
+
+      if (/dst-jpg/i.test(nextStp)) {
+        nextStp = nextStp.replace(/dst-jpg_[sp]\d{2,4}x\d{2,4}/gi, 'dst-jpg_s2048x2048');
+        if (!/s2048x2048/i.test(nextStp)) {
+          nextStp = nextStp.replace(/([sp])\d{2,4}x\d{2,4}/gi, 's2048x2048');
+        }
+      } else {
+        nextStp = nextStp.replace(/([sp])\d{2,4}x\d{2,4}/gi, 's2048x2048');
+      }
+
+      if (nextStp) {
+        parsed.searchParams.set('stp', nextStp);
+      } else {
+        parsed.searchParams.delete('stp');
+      }
+    }
+
+    parsed.pathname = parsed.pathname.replace(/\/[sp]\d{2,4}x\d{2,4}\//gi, '/s2048x2048/');
     return parsed.toString();
   } catch {
     return urlStr;
@@ -603,12 +780,12 @@ function isLikelyTinyOrChromeImage(urlStr: string): boolean {
   if (dimMatch) {
     const w = Number(dimMatch[2]);
     const h = Number(dimMatch[3]);
-    if (Number.isFinite(w) && Number.isFinite(h) && Math.max(w, h) <= 240) {
+    if (Number.isFinite(w) && Number.isFinite(h) && Math.max(w, h) <= 160) {
       return true;
     }
   }
 
-  if (/dst-jpg_[sp](?:50|60|64|75|80|100|110|120|130|160|200|240)(?:[^0-9]|$)/.test(lower)) {
+  if (/dst-jpg_[sp](?:50|60|64|75|80|100|110|120|130|160)(?:[^0-9]|$)/.test(lower)) {
     return true;
   }
 
@@ -637,9 +814,11 @@ function scoreCandidateUrl(urlStr: string): number {
   const lower = urlStr.toLowerCase();
   let score = 0;
 
-  if (lower.includes('t39.30808')) score += 1000;
+  if (lower.includes('t39.30808-6')) score += 1200;
+  else if (lower.includes('t39.30808')) score += 1000;
+
   if (!lower.includes('stp=') && !lower.includes('cstp=') && !lower.includes('ctp=')) {
-    score += 300;
+    score += 500;
   }
 
   const dimMatch = lower.match(/(?:^|[/_.-])([sp])(\d{2,4})x(\d{2,4})(?:[/_.-]|$)/);
@@ -647,61 +826,82 @@ function scoreCandidateUrl(urlStr: string): number {
     const w = Number(dimMatch[2]);
     const h = Number(dimMatch[3]);
     if (Number.isFinite(w) && Number.isFinite(h)) {
-      score += Math.min(w * h, 4_000_000) / 10_000;
+      score += Math.min(w * h, 5_000_000) / 5_000;
     }
   } else {
-    score += 200;
+    score += 400;
   }
 
   if (lower.includes('nc_cat=')) score += 10;
   return score;
 }
 
+function buildVariantUrlsForPhoto(variants: Array<{ url: string; score: number }>): string[] {
+  const sorted = [...variants].sort((a, b) => b.score - a.score);
+  const topUrl = sorted[0]?.url;
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  const push = (u: string) => {
+    if (u && isAllowedFbcdnImageUrl(u) && !seen.has(u)) {
+      seen.add(u);
+      out.push(u);
+    }
+  };
+
+  if (topUrl) {
+    push(rewriteUrlForLargerImage(topUrl));
+    push(stripCropParams(topUrl));
+  }
+  for (const v of sorted) {
+    push(v.url);
+    push(stripCropParams(v.url));
+  }
+  return out;
+}
+
 export function extractFacebookPhotoCandidates(rawHtml: string): FacebookPhotoCandidate[] {
   if (!rawHtml || typeof rawHtml !== 'string') return [];
 
   const decoded = decodeHtmlAndJsonEscapes(rawHtml);
-  const urlRegex = /https:\/\/scontent[a-z0-9.-]*\.fbcdn\.net\/[^\s"'<>\\)]+/gi;
+  const urlRegex = /https:\/\/scontent[a-z0-9.-]*\.fbcdn\.net\/[^\s"'<>\\,)]+/gi;
   const matches = decoded.match(urlRegex) || [];
 
   const order: string[] = [];
-  const bestById = new Map<string, FacebookPhotoCandidate>();
+  const variantsById = new Map<string, Array<{ url: string; score: number }>>();
 
   for (const raw of matches) {
     const cleaned = raw.replace(/[",;.)\]}>]+$/g, '');
     if (!isAllowedFbcdnImageUrl(cleaned)) continue;
     if (isLikelyTinyOrChromeImage(cleaned)) continue;
-
     if (!/\.(?:jpe?g|png|webp)(?:$|\?)/i.test(cleaned)) continue;
 
     const photoId = extractPhotoIdFromUrl(cleaned);
     const score = scoreCandidateUrl(cleaned);
-    const existing = bestById.get(photoId);
 
-    if (!existing) {
+    let list = variantsById.get(photoId);
+    if (!list) {
+      list = [];
+      variantsById.set(photoId, list);
       order.push(photoId);
-      bestById.set(photoId, {
-        url: cleaned,
-        preferredUrl: stripCropParams(cleaned),
-        photoId,
-        score
-      });
-    } else if (score > existing.score) {
-      bestById.set(photoId, {
-        url: cleaned,
-        preferredUrl: stripCropParams(cleaned),
-        photoId,
-        score
-      });
+    }
+    if (!list.some((item) => item.url === cleaned)) {
+      list.push({ url: cleaned, score });
     }
   }
 
-  const all = order
-    .map((id) => bestById.get(id)!)
-    .filter(Boolean);
-
-  const t39Only = all.filter((c) => c.url.includes('t39.30808'));
-  return t39Only.length > 0 ? t39Only : all;
+  return order.map((photoId) => {
+    const variants = variantsById.get(photoId)!;
+    const sorted = [...variants].sort((a, b) => b.score - a.score);
+    const variantUrls = buildVariantUrlsForPhoto(sorted);
+    return {
+      photoId,
+      url: sorted[0].url,
+      preferredUrl: variantUrls[0] || sorted[0].url,
+      variantUrls,
+      score: sorted[0].score
+    };
+  });
 }
 
 function isLoginWallResponse(finalUrl: string, html: string): boolean {
@@ -710,15 +910,12 @@ function isLoginWallResponse(finalUrl: string, html: string): boolean {
     return true;
   }
   const lower = html.toLowerCase();
-  if (
+  return (
     lower.includes('you must log in to continue') ||
     lower.includes('log in to facebook') ||
     lower.includes('id="login_form"') ||
     lower.includes('action="/login')
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 /* ==========================================================================
@@ -743,19 +940,22 @@ async function saveImportMeta(meta: FacebookImportMeta): Promise<void> {
 export async function getFacebookImportStatus(): Promise<PublicFacebookImportStatus> {
   try {
     const meta = await readCollection<FacebookImportMeta>(FACEBOOK_META_FILENAME, {
+      importVersion: 0,
       lastAttemptAt: '',
+      found: 0,
       imported: 0,
       skipped: 0,
       error: '',
       lastStatus: 'never'
     });
     const lastAttemptAt = meta?.lastAttemptAt ? String(meta.lastAttemptAt) : null;
+    const found = typeof meta?.found === 'number' && Number.isFinite(meta.found) ? meta.found : 0;
     const imported = typeof meta?.imported === 'number' && Number.isFinite(meta.imported) ? meta.imported : 0;
     const skipped = typeof meta?.skipped === 'number' && Number.isFinite(meta.skipped) ? meta.skipped : 0;
     const error = meta?.error ? cleanString(meta.error, 400) : null;
-    return { lastAttemptAt, imported, skipped, error };
+    return { lastAttemptAt, found, imported, skipped, error };
   } catch {
-    return { lastAttemptAt: null, imported: 0, skipped: 0, error: null };
+    return { lastAttemptAt: null, found: 0, imported: 0, skipped: 0, error: null };
   }
 }
 
@@ -818,16 +1018,17 @@ async function fetchFacebookPhotoCandidatesMultiUrl(maxPhotos: number): Promise<
 
 async function downloadFacebookCandidateImage(candidate: FacebookPhotoCandidate) {
   const urlsToTry =
-    candidate.preferredUrl && candidate.preferredUrl !== candidate.url
-      ? [candidate.preferredUrl, candidate.url]
-      : [candidate.url];
+    candidate.variantUrls && candidate.variantUrls.length > 0
+      ? candidate.variantUrls
+      : [candidate.preferredUrl, candidate.url].filter(Boolean);
 
   let lastErr: unknown;
   for (const target of urlsToTry) {
     try {
       return await downloadAndValidateImage(target, {
         maxBytes: MAX_IMAGE_BYTES,
-        minBytes: getMinFacebookBytes(),
+        minBytes: testDeps?.minFacebookBytes,
+        facebookSizeCheck: true,
         timeoutMs: IMAGE_FETCH_TIMEOUT_MS,
         allowGif: false,
         validateUrl: async (u) => {
@@ -861,6 +1062,7 @@ export async function importPhotosFromFacebook(options?: {
     return {
       ok: false,
       blocked: false,
+      found: 0,
       imported: 0,
       skipped: 0,
       discovered: 0,
@@ -875,16 +1077,18 @@ export async function importPhotosFromFacebook(options?: {
   if (candidates.length === 0) {
     const cleanError = cleanString(errorSummary, 400);
     await saveImportMeta({
+      importVersion: FACEBOOK_IMPORT_VERSION,
       lastAttemptAt: new Date(getNow()).toISOString(),
+      found: 0,
       imported: 0,
       skipped: 0,
       error: cleanError,
-      lastStatus: 'blocked',
-      discovered: 0
+      lastStatus: 'blocked'
     });
     return {
       ok: false,
       blocked: true,
+      found: 0,
       imported: 0,
       skipped: 0,
       discovered: 0,
@@ -928,7 +1132,6 @@ export async function importPhotosFromFacebook(options?: {
     pendingCandidates.push(candidate);
   }
 
-  // Download and upload in ordered batches of 4 for serverless speed while preserving order
   const BATCH_SIZE = 4;
   for (let i = 0; i < pendingCandidates.length; i += BATCH_SIZE) {
     const batch = pendingCandidates.slice(i, i + BATCH_SIZE);
@@ -1032,17 +1235,19 @@ export async function importPhotosFromFacebook(options?: {
         : 'No new downloadable photos were found.';
 
   await saveImportMeta({
+    importVersion: FACEBOOK_IMPORT_VERSION,
     lastAttemptAt: new Date(getNow()).toISOString(),
+    found: candidates.length,
     imported,
     skipped,
     error: imported === 0 && errors.length > 0 ? cleanString(errors[0], 400) : '',
-    lastStatus: 'ok',
-    discovered: candidates.length
+    lastStatus: 'ok'
   });
 
   return {
     ok: true,
     blocked: false,
+    found: candidates.length,
     imported,
     skipped,
     discovered: candidates.length,
@@ -1054,8 +1259,8 @@ export async function importPhotosFromFacebook(options?: {
 
 /**
  * Lazy, idempotent auto-import triggered on GET /api/gallery or GET /api/carousel
- * when Blob storage is configured and no Facebook-sourced photos exist yet (even if
- * gallery.json already exists in Blob). Retries blocked/failed attempts after 10 minutes.
+ * when Blob storage is configured and no Facebook-sourced photos exist yet.
+ * Cooldown (10 min) automatically resets whenever FACEBOOK_IMPORT_VERSION bumps.
  */
 export async function maybeAutoImportFacebookPhotos(): Promise<FacebookImportResult | null> {
   if (!hasBlobToken()) return null;
@@ -1073,21 +1278,30 @@ export async function maybeAutoImportFacebookPhotos(): Promise<FacebookImportRes
       }
 
       const meta = await readCollection<FacebookImportMeta>(FACEBOOK_META_FILENAME, {
+        importVersion: 0,
         lastAttemptAt: '',
+        found: 0,
         imported: 0,
         skipped: 0,
         error: '',
         lastStatus: 'never'
       });
 
+      const sameVersion = meta?.importVersion === FACEBOOK_IMPORT_VERSION;
       const nowMs = getNow();
-      if (meta?.lastAttemptAt) {
-        const lastMs = Date.parse(meta.lastAttemptAt);
-        if (Number.isFinite(lastMs) && nowMs - lastMs < AUTO_IMPORT_COOLDOWN_MS) {
+
+      if (sameVersion) {
+        if (meta?.lastAttemptAt) {
+          const lastMs = Date.parse(meta.lastAttemptAt);
+          if (Number.isFinite(lastMs) && nowMs - lastMs < AUTO_IMPORT_COOLDOWN_MS) {
+            return null;
+          }
+        } else if (
+          lastAutoAttemptMemoryMs > 0 &&
+          nowMs - lastAutoAttemptMemoryMs < AUTO_IMPORT_COOLDOWN_MS
+        ) {
           return null;
         }
-      } else if (lastAutoAttemptMemoryMs > 0 && nowMs - lastAutoAttemptMemoryMs < AUTO_IMPORT_COOLDOWN_MS) {
-        return null;
       }
 
       lastAutoAttemptMemoryMs = nowMs;
