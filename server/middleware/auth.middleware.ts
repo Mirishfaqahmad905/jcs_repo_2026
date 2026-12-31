@@ -14,16 +14,21 @@ export function requireAdminAuth(req: AuthenticatedRequest, res: Response, next:
 
   const token = authHeader.split(' ')[1];
   const adminData = readJsonFile<{ username: string; passwordHash: string; jwtSecret: string }>('admin.json', {
-    username: 'jcsmayar',
+    username: 'admin',
     passwordHash: '',
-    jwtSecret: 'jcs_mayar_secret_token_key_2026_dir_lower'
+    jwtSecret: ''
   });
 
+  const secret = process.env.JWT_SECRET || adminData.jwtSecret;
+  if (!secret) {
+    return res.status(500).json({ success: false, message: 'Authentication configuration is unavailable.' });
+  }
+
   try {
-    const decoded = jwt.verify(token, adminData.jwtSecret || 'jcs_mayar_secret_token_key_2026_dir_lower') as { username: string };
+    const decoded = jwt.verify(token, secret) as { username: string };
     req.user = decoded;
     next();
-  } catch (error) {
+  } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired session token.' });
   }
 }

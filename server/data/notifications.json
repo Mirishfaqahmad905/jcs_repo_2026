@@ -1,0 +1,20 @@
+[
+  {
+    "id": "notif-001",
+    "title": "Admissions Open - Session 2026-2027",
+    "message": "Admissions are currently open for Pre-Medical, Pre-Engineering, and Computer Science at Jamal College of Sciences, Mayar.",
+    "status": "active",
+    "date": "2026-08-08",
+    "priority": "high",
+    "showAsPopup": true
+  },
+  {
+    "id": "notif-002",
+    "title": "Entry Test Coaching Classes",
+    "message": "Special MDCAT & ETEA preparation classes starting for 2nd year F.Sc students.",
+    "status": "active",
+    "date": "2026-08-01",
+    "priority": "medium",
+    "showAsPopup": false
+  }
+]

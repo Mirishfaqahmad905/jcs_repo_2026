@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Teacher,
   Program,
@@ -35,13 +35,57 @@ import { AboutPage } from './pages/AboutPage';
 import { ProgramsPage } from './pages/ProgramsPage';
 import { FacultyPage } from './pages/FacultyPage';
 import { AdmissionsPage } from './pages/AdmissionsPage';
+import { NoticesPage } from './pages/NoticesPage';
 import { GalleryPage } from './pages/GalleryPage';
 import { ContactPage } from './pages/ContactPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { AdminDashboard } from './pages/AdminDashboard';
 
+const TAB_TO_PATH: Record<string, string> = {
+  home: '/',
+  about: '/about',
+  programs: '/programs',
+  faculty: '/faculty',
+  admissions: '/admissions',
+  notices: '/notices',
+  gallery: '/gallery',
+  contact: '/contact',
+  admin_login: '/admin',
+  admin_dashboard: '/admin',
+};
+
+function resolveTabFromPath(pathname: string): string {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  switch (clean) {
+    case '/about':
+      return 'about';
+    case '/programs':
+      return 'programs';
+    case '/faculty':
+      return 'faculty';
+    case '/admissions':
+      return 'admissions';
+    case '/notices':
+    case '/posts':
+      return 'notices';
+    case '/gallery':
+      return 'gallery';
+    case '/contact':
+      return 'contact';
+    case '/admin':
+    case '/admin/login':
+      return 'admin_route';
+    default:
+      return 'home';
+  }
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<string>('home');
+  const [activeTab, setActiveTabState] = useState<string>(() => {
+    if (typeof window === 'undefined') return 'home';
+    const resolved = resolveTabFromPath(window.location.pathname);
+    return resolved === 'admin_route' ? 'admin_login' : resolved;
+  });
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(false);
 
   // Dynamic College Data State
@@ -59,8 +103,22 @@ export default function App() {
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
+  const navigateTo = useCallback((tab: string, replace = false) => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined') {
+      const targetPath = TAB_TO_PATH[tab] || '/';
+      if (window.location.pathname !== targetPath) {
+        if (replace) {
+          window.history.replaceState({ tab }, '', targetPath);
+        } else {
+          window.history.pushState({ tab }, '', targetPath);
+        }
+      }
+    }
+  }, []);
+
   // Load public data from REST API
-  const loadPublicData = async () => {
+  const loadPublicData = useCallback(async () => {
     try {
       const [facData, progData, admData, abtData, conData, notData, galData, carData, setData] = await Promise.all([
         fetchFaculty(),
@@ -88,27 +146,47 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  // Check admin session on mount
+  // Check admin session & load public data on mount
   useEffect(() => {
     const verifyAuth = async () => {
       const authRes = await checkAdminSession();
-      if (authRes.success) {
-        setIsAdminLoggedIn(true);
-      } else {
-        setIsAdminLoggedIn(false);
+      const authenticated = Boolean(authRes?.success);
+      setIsAdminLoggedIn(authenticated);
+
+      if (typeof window !== 'undefined') {
+        const resolved = resolveTabFromPath(window.location.pathname);
+        if (resolved === 'admin_route') {
+          setActiveTabState(authenticated ? 'admin_dashboard' : 'admin_login');
+        }
       }
     };
+
     verifyAuth();
     loadPublicData();
-  }, [activeTab]);
+  }, [loadPublicData]);
+
+  // Keep browser Back/Forward navigation working
+  useEffect(() => {
+    const handlePopState = () => {
+      const resolved = resolveTabFromPath(window.location.pathname);
+      if (resolved === 'admin_route') {
+        setActiveTabState(isAdminLoggedIn ? 'admin_dashboard' : 'admin_login');
+      } else {
+        setActiveTabState(resolved);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [isAdminLoggedIn]);
 
   const handleAdminNavClick = () => {
     if (isAdminLoggedIn) {
-      setActiveTab('admin_dashboard');
+      navigateTo('admin_dashboard');
     } else {
-      setActiveTab('admin_login');
+      navigateTo('admin_login');
     }
   };
 
@@ -118,11 +196,11 @@ export default function App() {
       <AdminDashboard
         onLogout={() => {
           setIsAdminLoggedIn(false);
-          setActiveTab('home');
+          navigateTo('home');
           loadPublicData();
         }}
         onViewPublicSite={() => {
-          setActiveTab('home');
+          navigateTo('home');
           loadPublicData();
         }}
       />
@@ -135,9 +213,9 @@ export default function App() {
       <AdminLoginPage
         onLoginSuccess={() => {
           setIsAdminLoggedIn(true);
-          setActiveTab('admin_dashboard');
+          navigateTo('admin_dashboard', true);
         }}
-        onBackToSite={() => setActiveTab('home')}
+        onBackToSite={() => navigateTo('home')}
       />
     );
   }
@@ -148,7 +226,7 @@ export default function App() {
         {/* Sticky Header Navbar */}
         <Navbar
           activeTab={activeTab}
-          setActiveTab={setActiveTab}
+          setActiveTab={navigateTo}
           isAdminLoggedIn={isAdminLoggedIn}
           onAdminClick={handleAdminNavClick}
           contact={contact}
@@ -175,7 +253,7 @@ export default function App() {
                   about={about}
                   gallery={gallery}
                   carousel={carousel}
-                  setActiveTab={setActiveTab}
+                  setActiveTab={navigateTo}
                   onTeacherSelect={(t) => setSelectedTeacher(t)}
                   contact={contact}
                 />
@@ -184,12 +262,16 @@ export default function App() {
               {activeTab === 'about' && <AboutPage about={about} />}
 
               {activeTab === 'programs' && (
-                <ProgramsPage programs={programs} setActiveTab={setActiveTab} />
+                <ProgramsPage programs={programs} setActiveTab={navigateTo} />
               )}
 
               {activeTab === 'faculty' && <FacultyPage teachers={teachers} />}
 
-              {activeTab === 'admissions' && <AdmissionsPage admissions={admissions} contact={contact} />}
+              {activeTab === 'admissions' && (
+                <AdmissionsPage admissions={admissions} contact={contact} programs={programs} />
+              )}
+
+              {activeTab === 'notices' && <NoticesPage notifications={notifications} />}
 
               {activeTab === 'gallery' && <GalleryPage gallery={gallery} />}
 
@@ -206,7 +288,12 @@ export default function App() {
       <TeacherModal teacher={selectedTeacher} onClose={() => setSelectedTeacher(null)} />
 
       {/* Footer */}
-      <Footer setActiveTab={setActiveTab} onAdminClick={handleAdminNavClick} contact={contact} />
+      <Footer
+        setActiveTab={navigateTo}
+        onAdminClick={handleAdminNavClick}
+        contact={contact}
+        programs={programs}
+      />
     </div>
   );
 }

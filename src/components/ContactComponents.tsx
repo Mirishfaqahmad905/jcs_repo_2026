@@ -209,7 +209,8 @@ export const SocialLinks: React.FC<{ contact: ContactInfo | null; showLabels?: b
   if (!contact) return null;
 
   const sm = contact.socialMedia || {};
-  const fb = sm.facebook || { enabled: Boolean(contact.facebookUrl || (contact as any).facebook), url: contact.facebookUrl || (contact as any).facebook || '' };
+  const legacyFacebook = (contact as unknown as { facebookUrl?: string; facebook?: string }).facebookUrl || (contact as unknown as { facebook?: string }).facebook || '';
+  const fb = sm.facebook || { enabled: Boolean(legacyFacebook), url: legacyFacebook };
   const ig = sm.instagram || { enabled: false, url: '' };
   const yt = sm.youtube || { enabled: false, url: '' };
   const li = sm.linkedin || { enabled: false, url: '' };

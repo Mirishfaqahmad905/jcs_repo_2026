@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
 import { ContactInfo } from '../types';
-import { MapPin, Phone, Mail, Clock, Send, CheckCircle2, MessageSquare } from 'lucide-react';
+import { MapPin, Phone, Mail, Clock, Send, CheckCircle2, MessageSquare, AlertCircle } from 'lucide-react';
 import { WhatsAppButton, EmailButton, PhoneButton, SocialLinks, getTelUrl, getMailtoUrl, getWhatsAppUrl } from '../components/ContactComponents';
+import { submitInquiry } from '../services/api';
 
 interface ContactPageProps {
   contact: ContactInfo | null;
 }
 
 export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
-  const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedMessage, setSubmittedMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -16,14 +19,34 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
     message: ''
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name || !formData.phone) return;
-    setSubmitted(true);
-    setTimeout(() => {
-      setSubmitted(false);
+    setErrorMessage(null);
+    setSubmittedMessage(null);
+
+    if (!formData.name.trim() || !formData.phone.trim() || !formData.message.trim()) {
+      setErrorMessage('Please enter your name, phone number, and message.');
+      return;
+    }
+
+    setSubmitting(true);
+    const res = await submitInquiry({
+      name: formData.name,
+      phone: formData.phone,
+      subject: formData.subject || 'General Inquiry',
+      message: formData.message,
+      source: 'contact'
+    });
+    setSubmitting(false);
+
+    if (res.success) {
+      setSubmittedMessage(
+        res.message || 'Your inquiry has been submitted. Our administration team will review it shortly.'
+      );
       setFormData({ name: '', phone: '', subject: '', message: '' });
-    }, 4000);
+    } else {
+      setErrorMessage(res.message || 'Unable to send your message right now. Please try again later.');
+    }
   };
 
   const addrObj = contact?.address;
@@ -33,21 +56,21 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
   const mapObj = contact?.map;
 
   const showAddr = addrObj?.enabled !== false && Boolean(addrObj?.text);
-  const showPhone = phoneObj?.enabled !== false && Boolean(phoneObj?.number || (contact as any)?.phone);
-  const phoneNum = phoneObj?.number || (contact as any)?.phone || '';
+  const showPhone = phoneObj?.enabled !== false && Boolean(phoneObj?.number);
+  const phoneNum = phoneObj?.number || '';
 
-  const showEmail = emailObj?.enabled !== false && Boolean(emailObj?.address || (contact as any)?.email);
-  const emailAddr = emailObj?.address || (contact as any)?.email || '';
+  const showEmail = emailObj?.enabled !== false && Boolean(emailObj?.address);
+  const emailAddr = emailObj?.address || '';
 
-  const showWa = waObj?.enabled !== false && Boolean(waObj?.number || (contact as any)?.whatsapp);
-  const waNum = waObj?.number || (contact as any)?.whatsapp || '';
+  const showWa = waObj?.enabled !== false && Boolean(waObj?.number);
+  const waNum = waObj?.number || '';
 
-  const showMap = mapObj?.enabled !== false && Boolean(mapObj?.googleMapsUrl || contact?.mapUrl || (contact as any)?.mapUrl);
-  const mapUrl = mapObj?.googleMapsUrl || contact?.mapUrl || (contact as any)?.mapUrl || '';
+  const mapUrl = mapObj?.googleMapsUrl || '';
+  const showMap = mapObj?.enabled !== false && Boolean(mapUrl);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-12 text-left">
-      
+
       {/* Header Banner */}
       <div className="bg-gradient-to-r from-blue-950 via-blue-900 to-indigo-950 text-white rounded-3xl p-8 sm:p-12 shadow-xl border-b-4 border-blue-600 space-y-4">
         <div className="flex items-center justify-start gap-3">
@@ -59,7 +82,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
           Contact Us
         </h1>
         <p className="text-blue-100 text-base sm:text-lg max-w-3xl opacity-90 leading-relaxed">
-          Have questions or need guidance regarding admissions or courses at {contact?.collegeName || 'Jamal College of Science, Mayar'}? Visit our campus, contact us via WhatsApp, phone, email, or fill out the inquiry form below.
+          Have questions about admissions or programs at {contact?.collegeName || 'Jamal College of Science, Mayar'}? Visit the campus, reach out using the contact details below, or send an inquiry.
         </p>
 
         {/* Quick Contact Buttons Row */}
@@ -71,7 +94,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
+
         {/* Contact Information Column */}
         <div className="lg:col-span-5 space-y-6">
           <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm space-y-6">
@@ -82,11 +105,11 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
             <div className="space-y-5 text-slate-700 text-sm">
               {showAddr && (
                 <div className="flex items-start justify-start gap-3">
-                  <div className="p-2.5 bg-red-100 text-red-600 rounded-lg shrink-0 font-bold">
-                    <MapPin className="w-5 h-5" />
+                  <div className="p-2.5 bg-red-100 text-red-600 rounded-lg shrink-0">
+                    <MapPin className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-slate-900 text-base">Campus Address</h4>
+                    <h3 className="font-bold text-slate-900 text-base">Campus Address</h3>
                     <p className="text-slate-600 mt-0.5">{addrObj?.text}</p>
                   </div>
                 </div>
@@ -94,11 +117,11 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
 
               {showPhone && (
                 <div className="flex items-start justify-start gap-3">
-                  <div className="p-2.5 bg-blue-100 text-blue-600 rounded-lg shrink-0 font-bold">
-                    <Phone className="w-5 h-5" />
+                  <div className="p-2.5 bg-blue-100 text-blue-600 rounded-lg shrink-0">
+                    <Phone className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-slate-900 text-base">Phone Number</h4>
+                    <h3 className="font-bold text-slate-900 text-base">Phone Number</h3>
                     <a href={getTelUrl(phoneNum)} className="text-blue-700 font-semibold hover:underline mt-0.5 block">
                       {phoneObj?.displayText || phoneNum}
                     </a>
@@ -108,11 +131,11 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
 
               {showEmail && (
                 <div className="flex items-start justify-start gap-3">
-                  <div className="p-2.5 bg-blue-100 text-blue-600 rounded-lg shrink-0 font-bold">
-                    <Mail className="w-5 h-5" />
+                  <div className="p-2.5 bg-blue-100 text-blue-600 rounded-lg shrink-0">
+                    <Mail className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-slate-900 text-base">Official Email</h4>
+                    <h3 className="font-bold text-slate-900 text-base">Official Email</h3>
                     <a href={getMailtoUrl(emailAddr, emailObj?.defaultSubject, emailObj?.defaultMessage)} className="text-blue-700 font-semibold hover:underline mt-0.5 block">
                       {emailObj?.displayText || emailAddr}
                     </a>
@@ -122,11 +145,11 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
 
               {showWa && (
                 <div className="flex items-start justify-start gap-3">
-                  <div className="p-2.5 bg-emerald-100 text-emerald-600 rounded-lg shrink-0 font-bold">
-                    <MessageSquare className="w-5 h-5 fill-current" />
+                  <div className="p-2.5 bg-emerald-100 text-emerald-600 rounded-lg shrink-0">
+                    <MessageSquare className="w-5 h-5 fill-current" aria-hidden="true" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-slate-900 text-base">WhatsApp Number</h4>
+                    <h3 className="font-bold text-slate-900 text-base">WhatsApp Number</h3>
                     <a
                       href={getWhatsAppUrl(waNum, waObj?.message)}
                       target="_blank"
@@ -141,11 +164,11 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
 
               {contact?.officeHours && (
                 <div className="flex items-start justify-start gap-3">
-                  <div className="p-2.5 bg-indigo-100 text-indigo-600 rounded-lg shrink-0 font-bold">
-                    <Clock className="w-5 h-5" />
+                  <div className="p-2.5 bg-indigo-100 text-indigo-600 rounded-lg shrink-0">
+                    <Clock className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div>
-                    <h4 className="font-bold text-slate-900 text-base">Office Hours</h4>
+                    <h3 className="font-bold text-slate-900 text-base">Office Hours</h3>
                     <p className="text-slate-600 mt-0.5">{contact.officeHours}</p>
                   </div>
                 </div>
@@ -154,7 +177,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
 
             {/* Social Media Links */}
             <div className="pt-4 border-t border-slate-100">
-              <h4 className="font-bold text-slate-900 text-sm mb-3">Follow Us on Social Media</h4>
+              <h3 className="font-bold text-slate-900 text-sm mb-3">Follow Us on Social Media</h3>
               <SocialLinks contact={contact} showLabels={true} />
             </div>
           </div>
@@ -162,7 +185,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
           {/* Map Preview Banner */}
           {showMap && (
             <div className="bg-blue-950 text-white p-6 rounded-2xl border border-blue-800 shadow-md space-y-3">
-              <h3 className="font-bold text-lg text-white">Campus Location</h3>
+              <h2 className="font-bold text-lg text-white">Campus Location</h2>
               <p className="text-xs text-blue-100 opacity-90">
                 {contact?.collegeName || 'Jamal College of Science'} is situated in Mayar, Dir Lower, Khyber Pakhtunkhwa.
               </p>
@@ -172,7 +195,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 bg-white text-blue-900 hover:bg-blue-50 font-bold px-4 py-2.5 rounded-xl text-xs transition-colors shadow"
               >
-                <MapPin className="w-4 h-4 text-blue-900" />
+                <MapPin className="w-4 h-4 text-blue-900" aria-hidden="true" />
                 <span>Open Location in Google Maps</span>
               </a>
             </div>
@@ -186,71 +209,92 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
               Send an Online Inquiry
             </h2>
 
-            {submitted ? (
-              <div className="bg-emerald-50 border border-emerald-200 p-8 rounded-2xl text-center space-y-3">
-                <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
-                <h3 className="text-xl font-bold text-emerald-950">Your inquiry has been submitted!</h3>
-                <p className="text-sm text-slate-600">
-                  Our administration team will get back to you shortly at your provided phone number.
-                </p>
+            {submittedMessage && (
+              <div className="bg-emerald-50 border border-emerald-200 p-6 rounded-2xl flex items-start gap-3">
+                <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <h3 className="text-base font-bold text-emerald-950">Inquiry Submitted</h3>
+                  <p className="text-sm text-emerald-900">{submittedMessage}</p>
+                </div>
               </div>
-            ) : (
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
-                    placeholder="Enter your full name..."
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Phone / WhatsApp Number *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
-                    placeholder="+92 345 0000000"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Subject</label>
-                  <input
-                    type="text"
-                    value={formData.subject}
-                    onChange={(e) => setFormData({ ...formData, subject: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
-                    placeholder="e.g. F.Sc Admission Query, Fee Structure..."
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Message</label>
-                  <textarea
-                    rows={4}
-                    value={formData.message}
-                    onChange={(e) => setFormData({ ...formData, message: e.target.value })}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
-                    placeholder="Write your message or inquiry details here..."
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold py-3.5 px-6 rounded-xl shadow-md transition-all text-sm flex items-center justify-center gap-2"
-                >
-                  <Send className="w-4 h-4 text-blue-200" />
-                  <span>Send Message</span>
-                </button>
-              </form>
             )}
+
+            {errorMessage && (
+              <div className="bg-red-50 border border-red-200 p-4 rounded-xl flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="text-sm font-semibold text-red-800">{errorMessage}</p>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label htmlFor="contact-name" className="block text-xs font-bold text-slate-700 mb-1">
+                  Full Name *
+                </label>
+                <input
+                  id="contact-name"
+                  type="text"
+                  required
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
+                  placeholder="Enter your full name"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="contact-phone" className="block text-xs font-bold text-slate-700 mb-1">
+                  Phone / WhatsApp Number *
+                </label>
+                <input
+                  id="contact-phone"
+                  type="tel"
+                  required
+                  value={formData.phone}
+                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
+                  placeholder="+92 3XX XXXXXXX"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="contact-subject" className="block text-xs font-bold text-slate-700 mb-1">
+                  Subject
+                </label>
+                <input
+                  id="contact-subject"
+                  type="text"
+                  value={formData.subject}
+                  onChange={(e) => setFormData({ ...formData, subject: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
+                  placeholder="e.g. Admission inquiry, program details"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="contact-message" className="block text-xs font-bold text-slate-700 mb-1">
+                  Message *
+                </label>
+                <textarea
+                  id="contact-message"
+                  rows={4}
+                  required
+                  value={formData.message}
+                  onChange={(e) => setFormData({ ...formData, message: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
+                  placeholder="Write your message or inquiry details here"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full bg-blue-900 hover:bg-blue-800 disabled:opacity-60 text-white font-bold py-3.5 px-6 rounded-xl shadow-md transition-all text-sm flex items-center justify-center gap-2"
+              >
+                <Send className="w-4 h-4 text-blue-200" aria-hidden="true" />
+                <span>{submitting ? 'Sending...' : 'Send Message'}</span>
+              </button>
+            </form>
           </div>
         </div>
 

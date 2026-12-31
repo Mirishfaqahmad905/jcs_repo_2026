@@ -37,43 +37,47 @@ router.post('/change-password', async (req: AuthenticatedRequest, res: Response)
   }
 
   const adminData = readJsonFile<AdminJson>('admin.json', {
-    username: 'jamal',
+    username: 'admin',
     passwordHash: '',
-    jwtSecret: 'jcs_mayar_secret_token_key_2026_dir_lower'
+    jwtSecret: ''
   });
+
+  const secret = process.env.JWT_SECRET || adminData.jwtSecret;
+  if (!secret) {
+    return res.status(500).json({ success: false, message: 'Authentication configuration is unavailable.' });
+  }
 
   // Verify current password
   const isCurrentMatch = await bcrypt.compare(currentPassword, adminData.passwordHash);
   if (!isCurrentMatch) {
-    return res.status(400).json({ success: false, message: 'موجودہ پاس ورڈ غلط ہے۔ (Current password is incorrect)' });
+    return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
   }
 
   // Hash new password
   const newHash = await bcrypt.hash(newPassword, 10);
-  const jwtSecret = adminData.jwtSecret || 'jcs_mayar_secret_token_key_2026_dir_lower';
 
   const updatedAdminData: AdminJson = {
     username: adminData.username,
     passwordHash: newHash,
-    jwtSecret
+    jwtSecret: adminData.jwtSecret
   };
 
   const saved = writeJsonFile('admin.json', updatedAdminData);
 
   if (!saved) {
-    return res.status(500).json({ success: false, message: 'پاس ورڈ محفوظ کرنے میں ناکامی! (Failed to update password)' });
+    return res.status(500).json({ success: false, message: 'Failed to update password.' });
   }
 
   // Issue updated JWT token
   const newToken = jwt.sign(
     { username: adminData.username },
-    jwtSecret,
+    secret,
     { expiresIn: '24h' }
   );
 
   return res.json({
     success: true,
-    message: 'پاس ورڈ کامیابی سے تبدیل ہو گیا ہے۔ (Password updated successfully)',
+    message: 'Password updated successfully.',
     token: newToken
   });
 });
@@ -90,24 +94,24 @@ router.get('/faculty', (_req: AuthenticatedRequest, res: Response) => {
 
 // POST /api/admin/faculty
 router.post('/faculty', (req: AuthenticatedRequest, res: Response) => {
-  const { name, subject, designation, qualification, experience, age, address, biography, photo, status } = req.body;
+  const { name, subject, designation, qualification, experience, age, address, biography, photo, status } = req.body ?? {};
 
-  if (!name || !subject) {
-    return res.status(400).json({ success: false, message: 'استاد کا نام اور مضمون فراہم کرنا لازمی ہے۔ (Name and subject are required)' });
+  if (typeof name !== 'string' || typeof subject !== 'string' || !name.trim() || !subject.trim()) {
+    return res.status(400).json({ success: false, message: 'Name and subject are required.' });
   }
 
   const faculty = readJsonFile<Teacher[]>('faculty.json', []);
   const newTeacher: Teacher = {
     id: `teacher-${Date.now()}`,
-    name: name.trim(),
-    photo: photo || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
-    subject: subject.trim(),
-    designation: designation ? designation.trim() : 'Lecturer',
-    qualification: qualification ? qualification.trim() : 'Master Degree',
-    experience: experience ? experience.trim() : 'Relevant Experience',
-    age: age ? String(age).trim() : '',
-    address: address ? address.trim() : '',
-    biography: biography ? biography.trim() : '',
+    name: sanitizeText(name),
+    photo: typeof photo === 'string' ? photo.trim() : '',
+    subject: sanitizeText(subject),
+    designation: typeof designation === 'string' && designation.trim() ? sanitizeText(designation) : 'Faculty Member',
+    qualification: typeof qualification === 'string' ? sanitizeText(qualification) : '',
+    experience: typeof experience === 'string' ? sanitizeText(experience) : '',
+    age: age !== undefined && age !== null ? sanitizeText(String(age)) : '',
+    address: typeof address === 'string' ? sanitizeText(address) : '',
+    biography: typeof biography === 'string' ? sanitizeText(biography) : '',
     status: status === 'disabled' ? 'disabled' : 'active'
   };
 
@@ -115,10 +119,10 @@ router.post('/faculty', (req: AuthenticatedRequest, res: Response) => {
   const saved = writeJsonFile('faculty.json', faculty);
 
   if (!saved) {
-    return res.status(500).json({ success: false, message: 'ڈیٹا محفوظ کرنے میں ناکامی! (Failed to save teacher)' });
+    return res.status(500).json({ success: false, message: 'Failed to save faculty member.' });
   }
 
-  return res.json({ success: true, message: 'نیا ٹیچر کامیابی سے شامل کر دیا گیا۔ (Teacher added successfully)', data: newTeacher });
+  return res.json({ success: true, message: 'Faculty member added successfully.', data: newTeacher });
 });
 
 // PUT /api/admin/faculty/:id
@@ -128,32 +132,33 @@ router.put('/faculty/:id', (req: AuthenticatedRequest, res: Response) => {
   const index = faculty.findIndex(t => t.id === id);
 
   if (index === -1) {
-    return res.status(404).json({ success: false, message: 'ٹیچر کی معلومات نہیں ملیں! (Teacher not found)' });
+    return res.status(404).json({ success: false, message: 'Faculty member not found.' });
   }
 
   const current = faculty[index];
+  const body = req.body ?? {};
   const updatedTeacher: Teacher = {
     ...current,
-    name: req.body.name !== undefined ? req.body.name.trim() : current.name,
-    photo: req.body.photo !== undefined ? req.body.photo : current.photo,
-    subject: req.body.subject !== undefined ? req.body.subject.trim() : current.subject,
-    designation: req.body.designation !== undefined ? req.body.designation.trim() : current.designation,
-    qualification: req.body.qualification !== undefined ? req.body.qualification.trim() : current.qualification,
-    experience: req.body.experience !== undefined ? req.body.experience.trim() : current.experience,
-    age: req.body.age !== undefined ? String(req.body.age).trim() : current.age,
-    address: req.body.address !== undefined ? req.body.address.trim() : current.address,
-    biography: req.body.biography !== undefined ? req.body.biography.trim() : current.biography,
-    status: req.body.status === 'disabled' ? 'disabled' : 'active'
+    name: typeof body.name === 'string' ? sanitizeText(body.name) : current.name,
+    photo: typeof body.photo === 'string' ? body.photo.trim() : current.photo,
+    subject: typeof body.subject === 'string' ? sanitizeText(body.subject) : current.subject,
+    designation: typeof body.designation === 'string' ? sanitizeText(body.designation) : current.designation,
+    qualification: typeof body.qualification === 'string' ? sanitizeText(body.qualification) : current.qualification,
+    experience: typeof body.experience === 'string' ? sanitizeText(body.experience) : current.experience,
+    age: body.age !== undefined ? sanitizeText(String(body.age)) : current.age,
+    address: typeof body.address === 'string' ? sanitizeText(body.address) : current.address,
+    biography: typeof body.biography === 'string' ? sanitizeText(body.biography) : current.biography,
+    status: body.status === 'disabled' ? 'disabled' : 'active'
   };
 
   faculty[index] = updatedTeacher;
   const saved = writeJsonFile('faculty.json', faculty);
 
   if (!saved) {
-    return res.status(500).json({ success: false, message: 'ڈیٹا محفوظ کرنے میں ناکامی!' });
+    return res.status(500).json({ success: false, message: 'Failed to update faculty member.' });
   }
 
-  return res.json({ success: true, message: 'ٹیچر کی معلومات اپڈیٹ ہو گئیں۔ (Teacher profile updated)', data: updatedTeacher });
+  return res.json({ success: true, message: 'Faculty member updated successfully.', data: updatedTeacher });
 });
 
 // DELETE /api/admin/faculty/:id
@@ -164,15 +169,15 @@ router.delete('/faculty/:id', (req: AuthenticatedRequest, res: Response) => {
   const filtered = faculty.filter(t => String(t.id).trim() !== targetId);
 
   if (filtered.length === faculty.length) {
-    return res.status(404).json({ success: false, message: 'ٹیچر نہیں ملا! (Teacher not found)' });
+    return res.status(404).json({ success: false, message: 'Faculty member not found.' });
   }
 
   const saved = writeJsonFile('faculty.json', filtered);
   if (!saved) {
-    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
+    return res.status(500).json({ success: false, message: 'Failed to delete faculty member.' });
   }
 
-  return res.json({ success: true, message: 'ٹیچر کامیابی سے حذف کر دیا گیا۔ (Teacher deleted)' });
+  return res.json({ success: true, message: 'Faculty member deleted successfully.' });
 });
 
 
@@ -188,26 +193,34 @@ router.get('/programs', (_req: AuthenticatedRequest, res: Response) => {
 
 // POST /api/admin/programs
 router.post('/programs', (req: AuthenticatedRequest, res: Response) => {
-  const { name, description, eligibility, duration, status } = req.body;
+  const { name, description, eligibility, duration, status, subjects, whoIsItFor } = req.body ?? {};
 
-  if (!name) {
+  if (typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ success: false, message: 'Program name is required.' });
   }
+
+  const normalizedSubjects = Array.isArray(subjects)
+    ? subjects.map(s => sanitizeText(s)).filter(Boolean)
+    : typeof subjects === 'string'
+      ? subjects.split(',').map(s => sanitizeText(s)).filter(Boolean)
+      : [];
 
   const programs = readJsonFile<Program[]>('programs.json', []);
   const newProg: Program = {
     id: `prog-${Date.now()}`,
-    name: name.trim(),
-    description: description ? description.trim() : '',
-    eligibility: eligibility ? eligibility.trim() : 'Matric Science',
-    duration: duration ? duration.trim() : '2 Years',
+    name: sanitizeText(name),
+    description: typeof description === 'string' ? sanitizeText(description) : '',
+    subjects: normalizedSubjects,
+    whoIsItFor: typeof whoIsItFor === 'string' ? sanitizeText(whoIsItFor) : '',
+    eligibility: typeof eligibility === 'string' ? sanitizeText(eligibility) : 'Matriculation (SSC)',
+    duration: typeof duration === 'string' ? sanitizeText(duration) : '2 Years',
     status: status === 'inactive' ? 'inactive' : 'active'
   };
 
   programs.push(newProg);
   writeJsonFile('programs.json', programs);
 
-  return res.json({ success: true, message: 'Program added successfully!', data: newProg });
+  return res.json({ success: true, message: 'Program added successfully.', data: newProg });
 });
 
 // PUT /api/admin/programs/:id
@@ -217,20 +230,29 @@ router.put('/programs/:id', (req: AuthenticatedRequest, res: Response) => {
   const index = programs.findIndex(p => p.id === id);
 
   if (index === -1) {
-    return res.status(404).json({ success: false, message: 'Program not found!' });
+    return res.status(404).json({ success: false, message: 'Program not found.' });
   }
+
+  const body = req.body ?? {};
+  const normalizedSubjects = Array.isArray(body.subjects)
+    ? body.subjects.map((s: unknown) => sanitizeText(s)).filter(Boolean)
+    : typeof body.subjects === 'string'
+      ? body.subjects.split(',').map((s: string) => sanitizeText(s)).filter(Boolean)
+      : programs[index].subjects;
 
   programs[index] = {
     ...programs[index],
-    name: req.body.name !== undefined ? req.body.name.trim() : programs[index].name,
-    description: req.body.description !== undefined ? req.body.description.trim() : programs[index].description,
-    eligibility: req.body.eligibility !== undefined ? req.body.eligibility.trim() : programs[index].eligibility,
-    duration: req.body.duration !== undefined ? req.body.duration.trim() : programs[index].duration,
-    status: req.body.status === 'inactive' ? 'inactive' : 'active'
+    name: typeof body.name === 'string' ? sanitizeText(body.name) : programs[index].name,
+    description: typeof body.description === 'string' ? sanitizeText(body.description) : programs[index].description,
+    subjects: normalizedSubjects,
+    whoIsItFor: typeof body.whoIsItFor === 'string' ? sanitizeText(body.whoIsItFor) : programs[index].whoIsItFor,
+    eligibility: typeof body.eligibility === 'string' ? sanitizeText(body.eligibility) : programs[index].eligibility,
+    duration: typeof body.duration === 'string' ? sanitizeText(body.duration) : programs[index].duration,
+    status: body.status === 'inactive' ? 'inactive' : 'active'
   };
 
   writeJsonFile('programs.json', programs);
-  return res.json({ success: true, message: 'Program updated successfully!', data: programs[index] });
+  return res.json({ success: true, message: 'Program updated successfully.', data: programs[index] });
 });
 
 // DELETE /api/admin/programs/:id
@@ -241,15 +263,15 @@ router.delete('/programs/:id', (req: AuthenticatedRequest, res: Response) => {
   const filtered = programs.filter(p => String(p.id).trim() !== targetId);
 
   if (filtered.length === programs.length) {
-    return res.status(404).json({ success: false, message: 'پروگرام نہیں ملا! (Program not found)' });
+    return res.status(404).json({ success: false, message: 'Program not found.' });
   }
 
   const saved = writeJsonFile('programs.json', filtered);
   if (!saved) {
-    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
+    return res.status(500).json({ success: false, message: 'Failed to delete program.' });
   }
 
-  return res.json({ success: true, message: 'پروگرام حذف کر دیا گیا۔ (Program deleted)' });
+  return res.json({ success: true, message: 'Program deleted successfully.' });
 });
 
 
@@ -624,7 +646,7 @@ router.delete('/gallery/:id', (req: AuthenticatedRequest, res: Response) => {
 router.get('/settings', (_req: AuthenticatedRequest, res: Response) => {
   const settings = readJsonFile<CollegeSettings>('settings.json', {
     collegeName: 'Jamal College of Sciences, Mayar',
-    logoUrl: '/logo.png',
+    logoUrl: '/logo.svg',
     websiteTitle: 'Jamal College of Sciences, Mayar',
     description: '',
     popupEnabled: true,
@@ -639,7 +661,7 @@ router.get('/settings', (_req: AuthenticatedRequest, res: Response) => {
 router.put('/settings', (req: AuthenticatedRequest, res: Response) => {
   const current = readJsonFile<CollegeSettings>('settings.json', {
     collegeName: 'Jamal College of Sciences, Mayar',
-    logoUrl: '/logo.png',
+    logoUrl: '/logo.svg',
     websiteTitle: 'Jamal College of Sciences, Mayar',
     description: '',
     popupEnabled: true,
@@ -732,15 +754,39 @@ router.delete('/carousel/:id', (req: AuthenticatedRequest, res: Response) => {
   const filtered = slides.filter(s => String(s.id).trim() !== targetId);
 
   if (filtered.length === slides.length) {
-    return res.status(404).json({ success: false, message: 'سلائیڈ نہیں ملی! (Slide not found)' });
+    return res.status(404).json({ success: false, message: 'Slide not found.' });
   }
 
   const saved = writeJsonFile('carousel.json', filtered);
   if (!saved) {
-    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
+    return res.status(500).json({ success: false, message: 'Failed to delete slide.' });
   }
 
-  return res.json({ success: true, message: 'سلائیڈ کامیابی سے حذف کر دی گئی۔ (Slide deleted)' });
+  return res.json({ success: true, message: 'Slide deleted successfully.' });
+});
+
+/* ==========================================================================
+   INQUIRIES MANAGEMENT
+   ========================================================================== */
+
+// GET /api/admin/inquiries
+router.get('/inquiries', (_req: AuthenticatedRequest, res: Response) => {
+  const inquiries = readJsonFile<Array<Record<string, string>>>('inquiries.json', []);
+  return res.json({ success: true, data: inquiries });
+});
+
+// DELETE /api/admin/inquiries/:id
+router.delete('/inquiries/:id', (req: AuthenticatedRequest, res: Response) => {
+  const targetId = String(req.params.id).trim();
+  const inquiries = readJsonFile<Array<Record<string, string>>>('inquiries.json', []);
+  const filtered = inquiries.filter(item => String(item.id).trim() !== targetId);
+
+  if (filtered.length === inquiries.length) {
+    return res.status(404).json({ success: false, message: 'Inquiry not found.' });
+  }
+
+  writeJsonFile('inquiries.json', filtered);
+  return res.json({ success: true, message: 'Inquiry deleted successfully.' });
 });
 
 export default router;

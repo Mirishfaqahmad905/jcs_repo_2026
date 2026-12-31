@@ -1,0 +1,43 @@
+{
+  "status": "open",
+  "announcement": "Admissions Open for Session 2026-2027 in Pre-Medical, Pre-Engineering, and Computer Science.",
+  "availablePrograms": [
+    "Pre-Medical",
+    "Pre-Engineering",
+    "Computer Science"
+  ],
+  "instructions": "1. Collect the admission prospectus and form from the college office in Mayar, or submit an admission inquiry below.\n2. Complete the form with accurate student and guardian details.\n3. Attach attested copies of the required documents listed on this page along with recent passport-size photographs.\n4. Submit the completed file at the college office before the closing date and follow the notice board for updates.",
+  "requiredDocuments": [
+    "Matriculation DMC (Detailed Marks Certificate) - 3 Attested Copies",
+    "Character Certificate from School Last Attended - Original + 2 Copies",
+    "Father/Guardian's CNIC Copy - 2 Copies",
+    "Candidate CNIC or Form-B - 2 Copies",
+    "Passport Size Recent Photographs - 4 Copies (Blue Background)",
+    "Migration Certificate (if transferring from another education board)"
+  ],
+  "importantDates": [
+    {
+      "event": "Admission Form Issuance Starts",
+      "date": "10 August 2026"
+    },
+    {
+      "event": "Last Date for Form Submission",
+      "date": "31 August 2026"
+    },
+    {
+      "event": "First Merit List Display",
+      "date": "02 September 2026"
+    },
+    {
+      "event": "Fee Submission & Interview",
+      "date": "03 - 07 September 2026"
+    },
+    {
+      "event": "Commencement of Classes",
+      "date": "10 September 2026"
+    }
+  ],
+  "eligibilityInfo": "Candidates who have passed the SSC (Matriculation) examination may apply for Pre-Medical, Pre-Engineering, or Computer Science. Please confirm current subject and marks requirements with the college office.",
+  "contactPhone": "+92 345 9001234",
+  "contactEmail": "admissions@jamalcollege.edu.pk"
+}

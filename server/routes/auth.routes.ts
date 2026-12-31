@@ -16,38 +16,43 @@ interface AdminJson {
  * POST /api/auth/login
  */
 router.post('/login', async (req: Request, res: Response) => {
-  const { username, password } = req.body;
+  const { username, password } = req.body ?? {};
 
-  if (!username || !password) {
-    return res.status(400).json({ success: false, message: 'یوزر نیم اور پاس ورڈ فراہم کریں۔ (Username and password are required)' });
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+    return res.status(400).json({ success: false, message: 'Username and password are required.' });
   }
 
   const adminData = readJsonFile<AdminJson>('admin.json', {
-    username: 'jcsmayar',
+    username: 'admin',
     passwordHash: '',
-    jwtSecret: 'jcs_mayar_secret_token_key_2026_dir_lower'
+    jwtSecret: ''
   });
 
-  if (username !== adminData.username) {
-    return res.status(401).json({ success: false, message: 'غلط یوزر نیم یا پاس ورڈ! (Invalid credentials)' });
+  const secret = process.env.JWT_SECRET || adminData.jwtSecret;
+  if (!adminData.passwordHash || !secret) {
+    return res.status(500).json({ success: false, message: 'Admin authentication is not configured.' });
+  }
+
+  if (username.trim() !== adminData.username) {
+    return res.status(401).json({ success: false, message: 'Invalid username or password.' });
   }
 
   // Verify password hash
   const isMatch = await bcrypt.compare(password, adminData.passwordHash);
   if (!isMatch) {
-    return res.status(401).json({ success: false, message: 'غلط یوزر نیم یا پاس ورڈ! (Invalid credentials)' });
+    return res.status(401).json({ success: false, message: 'Invalid username or password.' });
   }
 
   // Generate JWT Token
   const token = jwt.sign(
     { username: adminData.username },
-    adminData.jwtSecret || 'jcs_mayar_secret_token_key_2026_dir_lower',
+    secret,
     { expiresIn: '24h' }
   );
 
   return res.json({
     success: true,
-    message: 'لاگ ان کامیاب ہو گیا۔ (Login successful)',
+    message: 'Login successful.',
     token,
     user: {
       username: adminData.username
@@ -66,61 +71,64 @@ router.get('/me', requireAdminAuth, (req: AuthenticatedRequest, res: Response) =
 });
 
 /**
- * POST /api/admin/change-password
+ * POST /api/auth/change-password
  */
 router.post('/change-password', requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
-  const { currentPassword, newPassword, confirmPassword } = req.body;
+  const { currentPassword, newPassword, confirmPassword } = req.body ?? {};
 
-  if (!currentPassword || !newPassword || !confirmPassword) {
-    return res.status(400).json({ success: false, message: 'تمام فیلڈز پر کرنا لازمی ہے۔ (All password fields required)' });
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || typeof confirmPassword !== 'string' || !currentPassword || !newPassword || !confirmPassword) {
+    return res.status(400).json({ success: false, message: 'All password fields are required.' });
   }
 
   if (newPassword !== confirmPassword) {
-    return res.status(400).json({ success: false, message: 'نیا پاس ورڈ اور ہدف پاس ورڈ یکساں نہیں ہیں! (Passwords do not match)' });
+    return res.status(400).json({ success: false, message: 'New password and confirmation do not match.' });
   }
 
-  if (newPassword.length < 4) {
-    return res.status(400).json({ success: false, message: 'نیا پاس ورڈ کم از کم 4 حروف پر مشتمل ہونا چاہیے۔ (Minimum 4 characters)' });
+  if (newPassword.length < 6) {
+    return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
   }
 
   const adminData = readJsonFile<AdminJson>('admin.json', {
-    username: 'jamal',
+    username: 'admin',
     passwordHash: '',
-    jwtSecret: 'jcs_mayar_secret_token_key_2026_dir_lower'
+    jwtSecret: ''
   });
+
+  const secret = process.env.JWT_SECRET || adminData.jwtSecret;
+  if (!secret) {
+    return res.status(500).json({ success: false, message: 'Authentication configuration is unavailable.' });
+  }
 
   // Verify current password
   const isCurrentMatch = await bcrypt.compare(currentPassword, adminData.passwordHash);
   if (!isCurrentMatch) {
-    return res.status(400).json({ success: false, message: 'موجودہ پاس ورڈ غلط ہے۔ (Current password is incorrect)' });
+    return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
   }
 
   // Hash new password
   const newHash = await bcrypt.hash(newPassword, 10);
-  const jwtSecret = adminData.jwtSecret || 'jcs_mayar_secret_token_key_2026_dir_lower';
 
   const updatedAdminData: AdminJson = {
     username: adminData.username,
     passwordHash: newHash,
-    jwtSecret
+    jwtSecret: adminData.jwtSecret
   };
 
   const saved = writeJsonFile('admin.json', updatedAdminData);
-
   if (!saved) {
-    return res.status(500).json({ success: false, message: 'پاس ورڈ محفوظ کرنے میں ناکامی! (Failed to update password)' });
+    return res.status(500).json({ success: false, message: 'Failed to update password.' });
   }
 
   // Generate new token
   const newToken = jwt.sign(
     { username: adminData.username },
-    jwtSecret,
+    secret,
     { expiresIn: '24h' }
   );
 
   return res.json({
     success: true,
-    message: 'پاس ورڈ کامیابی سے تبدیل ہو گیا ہے۔ (Password updated successfully)',
+    message: 'Password updated successfully.',
     token: newToken
   });
 });

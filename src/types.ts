@@ -1,11 +1,11 @@
 export interface Teacher {
   id: string;
   name: string;
-  photo: string;
+  photo?: string;
   subject: string;
-  designation: string;
-  qualification: string;
-  experience: string;
+  designation?: string;
+  qualification?: string;
+  experience?: string;
   age?: string;
   address?: string;
   biography?: string;
@@ -16,12 +16,14 @@ export interface Program {
   id: string;
   name: string;
   description: string;
+  subjects?: string[];
+  whoIsItFor?: string;
   eligibility: string;
   duration: string;
   status: 'active' | 'inactive';
 }
 
-export interface ImportantDate {
+export interface AdmissionDate {
   event: string;
   date: string;
 }
@@ -32,7 +34,7 @@ export interface AdmissionInfo {
   availablePrograms: string[];
   instructions: string;
   requiredDocuments: string[];
-  importantDates: ImportantDate[];
+  importantDates: AdmissionDate[];
   eligibilityInfo: string;
   contactPhone: string;
   contactEmail: string;
@@ -48,59 +50,70 @@ export interface AboutInfo {
   teachingPhilosophy: string;
 }
 
-export interface EnabledUrl {
+export interface EmailConfig {
+  enabled: boolean;
+  address: string;
+  displayText: string;
+  defaultSubject: string;
+  defaultMessage: string;
+}
+
+export interface PhoneConfig {
+  enabled: boolean;
+  number: string;
+  displayText: string;
+}
+
+export interface WhatsAppConfig {
+  enabled: boolean;
+  number: string;
+  displayNumber: string;
+  message: string;
+}
+
+export interface FloatingWhatsAppConfig {
+  enabled: boolean;
+  buttonText: string;
+  number: string;
+  message: string;
+  position: string;
+}
+
+export interface AddressConfig {
+  enabled: boolean;
+  text: string;
+}
+
+export interface MapConfig {
+  enabled: boolean;
+  latitude: string;
+  longitude: string;
+  googleMapsUrl: string;
+}
+
+export interface SocialMediaLink {
   enabled: boolean;
   url: string;
 }
 
+export interface SocialMediaConfig {
+  facebook: SocialMediaLink;
+  instagram: SocialMediaLink;
+  youtube: SocialMediaLink;
+  linkedin: SocialMediaLink;
+}
+
 export interface ContactInfo {
-  collegeName?: string;
-  email: {
-    enabled: boolean;
-    address: string;
-    displayText?: string;
-    defaultSubject?: string;
-    defaultMessage?: string;
-  };
-  phone: {
-    enabled: boolean;
-    number: string;
-    displayText?: string;
-  };
-  whatsapp: {
-    enabled: boolean;
-    number: string;
-    displayNumber?: string;
-    message?: string;
-  };
-  floatingWhatsapp?: {
-    enabled: boolean;
-    buttonText?: string;
-    number?: string;
-    message?: string;
-    position?: string;
-  };
-  address: {
-    enabled: boolean;
-    text: string;
-  };
-  map?: {
-    enabled: boolean;
-    latitude?: string;
-    longitude?: string;
-    googleMapsUrl?: string;
-  };
-  socialMedia: {
-    facebook: EnabledUrl;
-    instagram: EnabledUrl;
-    youtube: EnabledUrl;
-    linkedin: EnabledUrl;
-  };
-  officeHours?: string;
-  admissionContact?: string;
-  // Legacy fields for backward compatibility fallback
-  facebookUrl?: string;
-  mapUrl?: string;
+  collegeName: string;
+  email: EmailConfig;
+  phone: PhoneConfig;
+  whatsapp: WhatsAppConfig;
+  floatingWhatsapp: FloatingWhatsAppConfig;
+  address: AddressConfig;
+  map: MapConfig;
+  socialMedia: SocialMediaConfig;
+  officeHours: string;
+  admissionContact: string;
 }
 
 export interface NotificationItem {
@@ -109,8 +122,8 @@ export interface NotificationItem {
   message: string;
   status: 'active' | 'expired';
   date: string;
-  priority: 'low' | 'medium' | 'high';
-  showAsPopup?: boolean;
+  priority: 'high' | 'medium' | 'low';
+  showAsPopup: boolean;
 }
 
 export interface GalleryItem {
@@ -121,16 +134,6 @@ export interface GalleryItem {
   status: 'active' | 'hidden';
   category: string;
   date: string;
-}
-
-export interface CarouselSlide {
-  id: string;
-  title: string;
-  subtitle?: string;
-  imageUrl: string;
-  badge?: string;
-  status: 'active' | 'hidden';
-  order?: number;
 }
 
 export interface CollegeSettings {
@@ -144,7 +147,34 @@ export interface CollegeSettings {
   theme: string;
 }
 
-export interface AdminUser {
-  username: string;
-  token?: string;
+export interface CollegeInfo {
+  name: string;
+  tagline: string;
+  address: string;
+  phone: string;
+  email: string;
+  facebook: string;
+  established: string;
+}
+
+export interface CarouselSlide {
+  id: string;
+  title: string;
+  subtitle: string;
+  imageUrl: string;
+  badge: string;
+  status: 'active' | 'hidden';
+  order: number;
+}
+
+export interface InquiryItem {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  program: string;
+  subject: string;
+  message: string;
+  source: 'contact' | 'admissions';
+  createdAt: string;
 }

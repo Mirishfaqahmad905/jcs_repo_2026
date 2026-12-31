@@ -1,0 +1,67 @@
+[
+  {
+    "id": "teacher-001",
+    "name": "Director Syed Jamal",
+    "photo": "",
+    "subject": "Director",
+    "designation": "Director",
+    "qualification": "",
+    "experience": "",
+    "age": "",
+    "address": "",
+    "biography": "",
+    "status": "active"
+  },
+  {
+    "id": "teacher-002",
+    "name": "Azam",
+    "photo": "",
+    "subject": "English",
+    "designation": "Faculty Member",
+    "qualification": "",
+    "experience": "",
+    "age": "",
+    "address": "",
+    "biography": "",
+    "status": "active"
+  },
+  {
+    "id": "teacher-003",
+    "name": "Ishfaq Ahmad",
+    "photo": "",
+    "subject": "Computer Science",
+    "designation": "Faculty Member",
+    "qualification": "",
+    "experience": "",
+    "age": "",
+    "address": "",
+    "biography": "",
+    "status": "active"
+  },
+  {
+    "id": "teacher-004",
+    "name": "Kalim ur Rahman",
+    "photo": "",
+    "subject": "Physics",
+    "designation": "Faculty Member",
+    "qualification": "",
+    "experience": "",
+    "age": "",
+    "address": "",
+    "biography": "",
+    "status": "active"
+  },
+  {
+    "id": "teacher-005",
+    "name": "Kalimullah",
+    "photo": "",
+    "subject": "Maths",
+    "designation": "Faculty Member",
+    "qualification": "",
+    "experience": "",
+    "age": "",
+    "address": "",
+    "biography": "",
+    "status": "active"
+  }
+]

@@ -7,7 +7,8 @@ import {
   NotificationItem,
   GalleryItem,
   CollegeSettings,
-  CarouselSlide
+  CarouselSlide,
+  InquiryItem
 } from '../types';
 
 const API_BASE = '/api';
@@ -140,8 +141,17 @@ export async function checkAdminSession() {
     const res = await fetch(`${API_BASE}/auth/me`, {
       headers: getAuthHeader()
     });
-    return res.json();
-  } catch (e) {
+    if (!res.ok) {
+      logoutAdmin();
+      return { success: false };
+    }
+    const json = await res.json();
+    if (!json?.success) {
+      logoutAdmin();
+      return { success: false };
+    }
+    return json;
+  } catch {
     return { success: false };
   }
 }
@@ -413,6 +423,46 @@ export async function adminDeleteCarouselSlide(id: string) {
   return res.json();
 }
 
+export async function submitInquiry(payload: {
+  name: string;
+  phone?: string;
+  email?: string;
+  program?: string;
+  subject?: string;
+  message: string;
+  source?: 'contact' | 'admissions';
+}): Promise<{ success: boolean; message?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/inquiries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    return json;
+  } catch (err) {
+    console.error('Failed to submit inquiry:', err);
+    return {
+      success: false,
+      message: 'Unable to reach the server. Please try again or contact the college by phone.'
+    };
+  }
+}
+
+export async function adminGetInquiries(): Promise<InquiryItem[]> {
+  const res = await fetch(`${API_BASE}/admin/inquiries`, { headers: getAuthHeader() });
+  const json = await res.json();
+  return json.success ? json.data : [];
+}
+
+export async function adminDeleteInquiry(id: string) {
+  const res = await fetch(`${API_BASE}/admin/inquiries/${id}`, {
+    method: 'DELETE',
+    headers: getAuthHeader()
+  });
+  return res.json();
+}
+
 export async function translateUrduToEnglish(text: string): Promise<{ success: boolean; translatedText?: string; message?: string; engine?: string }> {
   try {
     const res = await fetch(`${API_BASE}/translate`, {
@@ -426,8 +476,9 @@ export async function translateUrduToEnglish(text: string): Promise<{ success: b
     console.error('Failed to call translate API:', err);
     return {
       success: false,
-      message: 'سرور سے رابطہ نہ ہو سکا۔'
+      message: 'Unable to reach the translation service.'
     };
   }
 }
+
 

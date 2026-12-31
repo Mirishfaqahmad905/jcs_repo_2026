@@ -1,6 +1,6 @@
 import React from 'react';
 import { Teacher } from '../types';
-import { Award, BookOpen, Briefcase, Eye } from 'lucide-react';
+import { BookOpen, Award, Briefcase, Eye } from 'lucide-react';
 
 interface TeacherCardProps {
   teacher: Teacher;
@@ -8,60 +8,59 @@ interface TeacherCardProps {
 }
 
 export const TeacherCard: React.FC<TeacherCardProps> = ({ teacher, onSelect }) => {
-  return (
-    <div className="bg-white rounded-2xl shadow-sm hover:shadow-md transition-all duration-300 overflow-hidden border border-slate-200 hover:border-blue-200 flex flex-col justify-between group">
-      <div>
-        {/* Photo Container */}
-        <div className="relative h-60 w-full overflow-hidden bg-slate-900">
-          <img
-            src={teacher.photo || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80'}
-            alt={teacher.name}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-            onError={(e) => {
-              (e.target as HTMLImageElement).src = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80';
-            }}
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent opacity-80" />
-          
-          <div className="absolute bottom-3 right-3 text-right">
-            <span className="bg-blue-900 text-white font-bold text-xs px-2.5 py-0.5 rounded-full shadow">
-              {teacher.subject}
-            </span>
-          </div>
-        </div>
+  const showRole = teacher.designation && teacher.designation.trim() && teacher.designation.trim() !== teacher.subject.trim();
+  const hasExtras = Boolean(teacher.qualification?.trim() || teacher.experience?.trim() || teacher.biography?.trim());
 
-        {/* Content */}
-        <div className="p-5 text-left space-y-2">
-          <h3 className="text-xl font-bold text-slate-900 group-hover:text-blue-900 transition-colors">
+  return (
+    <div className="bg-white rounded-2xl shadow-sm hover:shadow-md transition-all duration-300 overflow-hidden border border-slate-200 hover:border-blue-300 flex flex-col justify-between">
+      <div className="p-6 text-left space-y-3">
+        <div className="h-1 w-12 rounded-full bg-blue-900" aria-hidden="true" />
+
+        <div className="space-y-1.5">
+          <h3 className="text-xl font-bold text-slate-900 leading-snug">
             {teacher.name}
           </h3>
-          <p className="text-sm font-semibold text-blue-700">
-            {teacher.designation}
-          </p>
-
-          <div className="pt-2 space-y-1 text-xs text-slate-600">
-            <div className="flex items-center gap-2">
-              <Award className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>{teacher.qualification}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Briefcase className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>{teacher.experience}</span>
-            </div>
+          <div className="flex items-center gap-2 text-sm font-semibold text-blue-800">
+            <BookOpen className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+            <span>{teacher.subject || teacher.designation}</span>
           </div>
+          {showRole && (
+            <p className="text-xs font-medium text-slate-500">
+              {teacher.designation}
+            </p>
+          )}
         </div>
+
+        {(teacher.qualification?.trim() || teacher.experience?.trim()) && (
+          <div className="pt-2 space-y-1.5 text-xs text-slate-600 border-t border-slate-100">
+            {teacher.qualification?.trim() && (
+              <div className="flex items-center gap-2">
+                <Award className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+                <span>{teacher.qualification}</span>
+              </div>
+            )}
+            {teacher.experience?.trim() && (
+              <div className="flex items-center gap-2">
+                <Briefcase className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+                <span>{teacher.experience}</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Footer Action */}
-      <div className="p-4 bg-slate-50 border-t border-slate-100">
-        <button
-          onClick={() => onSelect(teacher)}
-          className="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold py-2 px-4 rounded-xl text-xs transition-all flex items-center justify-center gap-2 shadow-sm"
-        >
-          <Eye className="w-4 h-4 text-blue-200" />
-          View Full Profile
-        </button>
-      </div>
+      {hasExtras && (
+        <div className="px-6 py-3 bg-slate-50 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={() => onSelect(teacher)}
+            className="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold py-2 px-4 rounded-xl text-xs transition-all flex items-center justify-center gap-2 shadow-sm"
+          >
+            <Eye className="w-3.5 h-3.5 text-blue-200" aria-hidden="true" />
+            View Details
+          </button>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 
 // In-memory fallback cache for serverless environments
@@ -19,7 +20,7 @@ function getDataDir(): string {
         fs.mkdirSync(tmpDir, { recursive: true });
         const backupDir = path.join(tmpDir, 'backups');
         fs.mkdirSync(backupDir, { recursive: true });
-        
+
         // Copy bundled initial seed files from standardDir to tmpDir
         if (fs.existsSync(standardDir)) {
           const files = fs.readdirSync(standardDir);
@@ -51,7 +52,7 @@ function getDataDir(): string {
       fs.mkdirSync(backupDir, { recursive: true });
     }
     return standardDir;
-  } catch (err) {
+  } catch {
     // If standardDir fails (e.g. read-only filesystem), fallback to /tmp
     try {
       if (!fs.existsSync(tmpDir)) {
@@ -71,7 +72,6 @@ export function readJsonFile<T>(filename: string, defaultValue: T): T {
   const dataDir = getDataDir();
   const filePath = path.join(dataDir, filename);
 
-  // Check memory cache first if file doesn't exist
   try {
     if (!fs.existsSync(filePath)) {
       if (inMemoryCache.has(filename)) {
@@ -86,7 +86,7 @@ export function readJsonFile<T>(filename: string, defaultValue: T): T {
     return parsed;
   } catch (error) {
     console.error(`[JSON Store] Error reading ${filename}:`, error);
-    
+
     // Attempt to restore from backup if available
     const backupPath = path.join(dataDir, 'backups', `${filename}.bak`);
     if (fs.existsSync(backupPath)) {
@@ -126,7 +126,7 @@ export function writeJsonFile<T>(filename: string, data: T): boolean {
     }
 
     const jsonString = JSON.stringify(data, null, 2);
-    
+
     // Write to temporary file first
     fs.writeFileSync(tempPath, jsonString, 'utf-8');
 
@@ -151,7 +151,7 @@ export function writeJsonFile<T>(filename: string, data: T): boolean {
         // ignore cleanup error
       }
     }
-    // Return true since in-memory state is preserved even in read-only filesystems
+    // Preserve in-memory state even in read-only filesystems
     return true;
   }
 }
@@ -161,33 +161,36 @@ export function writeJsonFile<T>(filename: string, data: T): boolean {
  */
 export async function initializeSeedData() {
   const dataDir = getDataDir();
-  // 1. admin.json
+
+  // 1. admin.json - keep existing passwordHash untouched when updating legacy username
   const adminFile = path.join(dataDir, 'admin.json');
   if (!fs.existsSync(adminFile)) {
-    const defaultPasswordHash = await bcrypt.hash('jcsmayar', 10);
+    const initialPassword = process.env.ADMIN_INITIAL_PASSWORD || '';
+    const passwordHash = initialPassword ? await bcrypt.hash(initialPassword, 10) : '';
+    const jwtSecret = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
     writeJsonFile('admin.json', {
-      username: 'jcsmayar',
-      passwordHash: defaultPasswordHash,
-      jwtSecret: 'jcs_mayar_secret_token_key_2026_dir_lower'
+      username: 'admin',
+      passwordHash,
+      jwtSecret
     });
-    console.log('[Seed] Created default admin credentials for username: jcsmayar');
   } else {
-    const currentAdmin = readJsonFile<{ username: string; passwordHash: string }>('admin.json', { username: '', passwordHash: '' });
-    if (currentAdmin.username === 'jamal') {
-      const newHash = await bcrypt.hash('jcsmayar', 10);
+    const currentAdmin = readJsonFile<{ username: string; passwordHash: string; jwtSecret?: string }>('admin.json', {
+      username: 'admin',
+      passwordHash: '',
+      jwtSecret: ''
+    });
+    if (currentAdmin.username === 'jamal' || currentAdmin.username === 'jcsmayar') {
       writeJsonFile('admin.json', {
         ...currentAdmin,
-        username: 'jcsmayar',
-        passwordHash: newHash
+        username: 'admin'
       });
-      console.log('[Seed] Updated legacy admin username to jcsmayar');
     }
   }
 
   // 2. college.json
   const collegeDefault = {
     name: "Jamal College of Sciences, Mayar",
-    tagline: "Inspiring Excellence in Science, Arts & Technology",
+    tagline: "Pre-Medical, Pre-Engineering & Computer Science",
     address: "Mayar, Dir Lower, Khyber Pakhtunkhwa, Pakistan",
     phone: "+92 345 9001234",
     email: "info@jamalcollege.edu.pk",
@@ -196,94 +199,105 @@ export async function initializeSeedData() {
   };
   readJsonFile('college.json', collegeDefault);
 
-  // 3. faculty.json
+  // 3. faculty.json (5 named faculty members, no images, no invented credentials)
   const defaultFaculty = [
     {
       id: "teacher-001",
-      name: "Prof. Muhammad Jamal",
-      photo: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80",
-      subject: "Physics & Science",
-      designation: "Principal / Senior Lecturer",
-      qualification: "M.Sc. Physics (UOP), B.Ed",
-      experience: "15 Years Teaching Experience",
-      age: "45",
-      address: "Mayar, Dir Lower, KPK",
-      biography: "Prof. Muhammad Jamal is the founding principal of Jamal College of Sciences. With over 15 years of experience in higher secondary physics education, he has guided thousands of students to top medical and engineering universities.",
+      name: "Director Syed Jamal",
+      photo: "",
+      subject: "Director",
+      designation: "Director",
+      qualification: "",
+      experience: "",
+      age: "",
+      address: "",
+      biography: "",
       status: "active"
     },
     {
       id: "teacher-002",
-      name: "Dr. Shahab Khan",
-      photo: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=600&q=80",
-      subject: "Chemistry",
-      designation: "Head of Chemistry Dept.",
-      qualification: "Ph.D. Chemistry",
-      experience: "12 Years Teaching Experience",
-      age: "41",
-      address: "Timergara, Dir Lower",
-      biography: "Specialist in Organic and Analytical Chemistry with extensive experience in board examination prep and lab instruction.",
+      name: "Azam",
+      photo: "",
+      subject: "English",
+      designation: "Faculty Member",
+      qualification: "",
+      experience: "",
+      age: "",
+      address: "",
+      biography: "",
       status: "active"
     },
     {
       id: "teacher-003",
-      name: "Engr. Rashid Ahmad",
-      photo: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=600&q=80",
-      subject: "Computer Science & Mathematics",
-      designation: "Assistant Professor",
-      qualification: "M.S. Computer Software Engineering",
-      experience: "8 Years Teaching Experience",
-      age: "34",
-      address: "Mayar, Dir Lower",
-      biography: "Passionate computer scientist and mathematics educator focusing on modern algorithms, web technologies, and pre-engineering math preparation.",
+      name: "Ishfaq Ahmad",
+      photo: "",
+      subject: "Computer Science",
+      designation: "Faculty Member",
+      qualification: "",
+      experience: "",
+      age: "",
+      address: "",
+      biography: "",
       status: "active"
     },
     {
       id: "teacher-004",
-      name: "Prof. Tariq Mahmood",
-      photo: "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=600&q=80",
-      subject: "Biology / Pre-Medical Specialist",
-      designation: "Senior Lecturer",
-      qualification: "M.Sc. Zoology, M.Phil Biology",
-      experience: "10 Years Teaching Experience",
-      age: "38",
-      address: "Chakdara, Dir Lower",
-      biography: "Dedicated biology lecturer with proven success in coaching students for Medical College Entry Tests (MDCAT).",
+      name: "Kalim ur Rahman",
+      photo: "",
+      subject: "Physics",
+      designation: "Faculty Member",
+      qualification: "",
+      experience: "",
+      age: "",
+      address: "",
+      biography: "",
+      status: "active"
+    },
+    {
+      id: "teacher-005",
+      name: "Kalimullah",
+      photo: "",
+      subject: "Maths",
+      designation: "Faculty Member",
+      qualification: "",
+      experience: "",
+      age: "",
+      address: "",
+      biography: "",
       status: "active"
     }
   ];
   readJsonFile('faculty.json', defaultFaculty);
 
-  // 4. programs.json
+  // 4. programs.json (ONLY 3 programs)
   const defaultPrograms = [
     {
       id: "prog-001",
-      name: "Pre-Medical (F.Sc)",
-      description: "Designed for students aspiring to pursue MBBS, BDS, Pharmacy, Biotechnology, and Allied Health Sciences.",
-      eligibility: "Matriculation with Science (Minimum 60% Marks)",
+      name: "Pre-Medical",
+      description: "An intermediate science program centered on biology, chemistry, and physics. It provides a structured academic foundation for students planning further studies in medical, dental, pharmacy, and life-science fields.",
+      subjects: ["Biology", "Chemistry", "Physics", "English", "Urdu", "Islamic Studies / Pakistan Studies"],
+      whoIsItFor: "Students who completed Matriculation with Science and want to study biological and health-related disciplines after intermediate college.",
+      eligibility: "Matriculation (SSC) with Science subjects",
       duration: "2 Years (Part-I & Part-II)",
       status: "active"
     },
     {
       id: "prog-002",
-      name: "Pre-Engineering (F.Sc)",
-      description: "Comprehensive preparation for engineering disciplines including Electrical, Civil, Mechanical, and Software Engineering.",
-      eligibility: "Matriculation with Science (Minimum 60% Marks)",
+      name: "Pre-Engineering",
+      description: "An intermediate science program focused on mathematics, physics, and chemistry. It builds analytical problem-solving and quantitative reasoning needed for engineering and physical-science degree programs.",
+      subjects: ["Mathematics", "Physics", "Chemistry", "English", "Urdu", "Islamic Studies / Pakistan Studies"],
+      whoIsItFor: "Students who completed Matriculation with Science and enjoy mathematics, mechanics, and technical problem solving.",
+      eligibility: "Matriculation (SSC) with Science subjects",
       duration: "2 Years (Part-I & Part-II)",
       status: "active"
     },
     {
       id: "prog-003",
-      name: "Computer Science (ICS)",
-      description: "Focuses on Computer Science, Physics/Statistics, and Mathematics for future tech leaders and software engineers.",
-      eligibility: "Matriculation with Science or Computer Science (Minimum 50% Marks)",
-      duration: "2 Years (Part-I & Part-II)",
-      status: "active"
-    },
-    {
-      id: "prog-004",
-      name: "Humanities & Arts (F.A)",
-      description: "A versatile program covering Islamic Studies, Literature, Civics, Economics, and English Literature.",
-      eligibility: "Matriculation (Arts or Science)",
+      name: "Computer Science",
+      description: "An intermediate computing program combining computer science fundamentals with mathematics and physics. Students learn core computing concepts, programming logic, and analytical methods relevant to modern software and IT studies.",
+      subjects: ["Computer Science", "Mathematics", "Physics", "English", "Urdu", "Islamic Studies / Pakistan Studies"],
+      whoIsItFor: "Students interested in programming, computing concepts, information technology, and related undergraduate degrees.",
+      eligibility: "Matriculation (SSC) with Science or Computer Science",
       duration: "2 Years (Part-I & Part-II)",
       status: "active"
     }
@@ -293,21 +307,20 @@ export async function initializeSeedData() {
   // 5. admissions.json
   const defaultAdmissions = {
     status: "open",
-    announcement: "Admissions Open for Session 2026-2027 in F.Sc (Pre-Medical, Pre-Engineering), ICS (Computer Science) and F.A (Arts). Limited seats available!",
+    announcement: "Admissions Open for Session 2026-2027 in Pre-Medical, Pre-Engineering, and Computer Science.",
     availablePrograms: [
       "Pre-Medical",
       "Pre-Engineering",
-      "Computer Science (ICS)",
-      "Arts / FA"
+      "Computer Science"
     ],
-    instructions: "1. Obtain the admission prospectus from the college office or apply online through this portal.\n2. Fill out the application form with accurate credentials.\n3. Submit attested copies of required documents along with 4 passport-size photographs.\n4. Merit list will be displayed on the college notice board and website.",
+    instructions: "1. Collect the admission prospectus and form from the college office in Mayar, or submit an admission inquiry below.\n2. Complete the form with accurate student and guardian details.\n3. Attach attested copies of the required documents listed on this page along with recent passport-size photographs.\n4. Submit the completed file at the college office before the closing date and follow the notice board for updates.",
     requiredDocuments: [
       "Matriculation DMC (Detailed Marks Certificate) - 3 Attested Copies",
       "Character Certificate from School Last Attended - Original + 2 Copies",
       "Father/Guardian's CNIC Copy - 2 Copies",
       "Candidate CNIC or Form-B - 2 Copies",
       "Passport Size Recent Photographs - 4 Copies (Blue Background)",
-      "Migration Certificate (for board other than BISE Malakand)"
+      "Migration Certificate (if transferring from another education board)"
     ],
     importantDates: [
       { event: "Admission Form Issuance Starts", date: "10 August 2026" },
@@ -316,7 +329,7 @@ export async function initializeSeedData() {
       { event: "Fee Submission & Interview", date: "03 - 07 September 2026" },
       { event: "Commencement of Classes", date: "10 September 2026" }
     ],
-    eligibilityInfo: "Candidates who have passed SSC (Matric) Examination from BISE Malakand or any recognized Board with minimum 50% marks are eligible to apply.",
+    eligibilityInfo: "Candidates who have passed the SSC (Matriculation) examination may apply for Pre-Medical, Pre-Engineering, or Computer Science. Please confirm current subject and marks requirements with the college office.",
     contactPhone: "+92 345 9001234",
     contactEmail: "admissions@jamalcollege.edu.pk"
   };
@@ -325,12 +338,12 @@ export async function initializeSeedData() {
   // 6. about.json
   const defaultAbout = {
     collegeName: "Jamal College of Sciences, Mayar",
-    introduction: "Jamal College of Sciences, Mayar is a premier educational institution in Dir Lower dedicated to nurturing academic excellence, moral integrity, and scientific inquiry in intermediate students.",
-    mission: "To provide world-class, accessible science and arts education in Mayar and surrounding regions, empowering students to achieve top university admissions and become future leaders.",
-    vision: "To be recognized as a center of educational distinction in Khyber Pakhtunkhwa, known for academic rigor, modern laboratory facilities, and holistic personality development.",
-    history: "Founded with a vision to eliminate the educational gap in Dir Lower, Jamal College of Sciences has grown from a humble academic institute into one of the most respected science colleges in the region.",
-    educationalEnvironment: "State-of-the-art physics, chemistry, and computer laboratories, disciplined atmosphere, regular monthly testing, and personalized mentorship for board examination preparation.",
-    teachingPhilosophy: "We believe in concept-based teaching rather than rote learning. Our experienced faculty encourages critical thinking, interactive question-and-answer sessions, and practical experimentation."
+    introduction: "Jamal College of Sciences, Mayar serves intermediate students in Mayar, Dir Lower, offering focused academic study in Pre-Medical, Pre-Engineering, and Computer Science.",
+    mission: "To provide clear, structured intermediate science education in Mayar and nearby areas, helping students build strong foundations in their chosen subjects.",
+    vision: "To maintain a disciplined and supportive college environment where students can grow in knowledge, curiosity, and personal responsibility.",
+    history: "Located on Main Road in Mayar, Dir Lower, Jamal College of Sciences brings intermediate science and computing programs closer to local students and families.",
+    educationalEnvironment: "Classes focus on core coursework in science, mathematics, computing, and languages within a calm, organized campus setting with regular classroom assessments.",
+    teachingPhilosophy: "We emphasize understanding core concepts, steady study habits, and open classroom discussion so students can progress confidently through their intermediate studies."
   };
   readJsonFile('about.json', defaultAbout);
 
@@ -388,7 +401,7 @@ export async function initializeSeedData() {
     {
       id: "notif-001",
       title: "Admissions Open - Session 2026-2027",
-      message: "Admissions are currently open for F.Sc (Pre-Medical, Pre-Engineering), ICS, and F.A at Jamal College of Sciences, Mayar.",
+      message: "Admissions are currently open for Pre-Medical, Pre-Engineering, and Computer Science at Jamal College of Sciences, Mayar.",
       status: "active",
       date: "2026-08-08",
       priority: "high",
@@ -441,7 +454,7 @@ export async function initializeSeedData() {
   // 10. settings.json
   const defaultSettings = {
     collegeName: "Jamal College of Sciences, Mayar",
-    logoUrl: "/logo.png",
+    logoUrl: "/logo.svg",
     websiteTitle: "Jamal College of Sciences, Mayar",
     description: "Official portal for Jamal College of Sciences, Mayar, Dir Lower.",
     popupEnabled: true,
@@ -451,12 +464,12 @@ export async function initializeSeedData() {
   };
   readJsonFile('settings.json', defaultSettings);
 
-  // 11. carousel.json
+  // 11. carousel.json (do NOT overwrite existing carousel.json!)
   const defaultCarousel = [
     {
       id: "slide-001",
       title: "Jamal College of Sciences, Mayar",
-      subtitle: "Dedicated faculty members & talented science students of Session 2026-2027",
+      subtitle: "Intermediate programs in Pre-Medical, Pre-Engineering, and Computer Science",
       imageUrl: "/images/jamal_college_1.jpg",
       badge: "Session 2026-2027",
       status: "active",
@@ -464,22 +477,16 @@ export async function initializeSeedData() {
     },
     {
       id: "slide-002",
-      title: "Faculty & Students Group Photo",
-      subtitle: "Providing excellence in Pre-Medical, Pre-Engineering & Computer Sciences",
+      title: "Campus Community",
+      subtitle: "Students and faculty at Jamal College of Sciences, Mayar",
       imageUrl: "/images/jamal_college_2.jpg",
       badge: "Campus Life",
       status: "active",
       order: 2
-    },
-    {
-      id: "slide-003",
-      title: "Modern Science & Computer Labs",
-      subtitle: "State-of-the-art physics, chemistry, biology and computer labs",
-      imageUrl: "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?auto=format&fit=crop&w=1600&q=80",
-      badge: "Science & Tech",
-      status: "active",
-      order: 3
     }
   ];
   readJsonFile('carousel.json', defaultCarousel);
+
+  // 12. inquiries.json
+  readJsonFile('inquiries.json', []);
 }

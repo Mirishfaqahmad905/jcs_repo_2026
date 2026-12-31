@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
-import { readJsonFile } from '../dataStore';
+import { readJsonFile, writeJsonFile } from '../dataStore';
 import { Teacher, Program, AdmissionInfo, AboutInfo, ContactInfo, NotificationItem, GalleryItem, CollegeSettings, CarouselSlide } from '../../src/types';
 
 const router = Router();
@@ -21,6 +21,7 @@ router.get('/college', (_req: Request, res: Response) => {
 
 // GET /api/faculty
 router.get('/faculty', (_req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   const faculty = readJsonFile<Teacher[]>('faculty.json', []);
   // Return active faculty for public view
   const activeFaculty = faculty.filter(f => f.status === 'active');
@@ -95,7 +96,7 @@ router.get('/carousel', (_req: Request, res: Response) => {
 router.get('/settings', (_req: Request, res: Response) => {
   const settings = readJsonFile<CollegeSettings>('settings.json', {
     collegeName: 'Jamal College of Sciences, Mayar',
-    logoUrl: '/logo.png',
+    logoUrl: '/logo.svg',
     websiteTitle: 'Jamal College of Sciences, Mayar',
     description: '',
     popupEnabled: true,
@@ -104,6 +105,67 @@ router.get('/settings', (_req: Request, res: Response) => {
     theme: 'blue-gold'
   });
   return res.json({ success: true, data: settings });
+});
+
+function cleanField(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/<[^>]*>?/gm, '').trim().slice(0, maxLength);
+}
+
+// POST /api/inquiries - Store contact or admission inquiry
+router.post('/inquiries', (req: Request, res: Response) => {
+  try {
+    const body = req.body ?? {};
+    const name = cleanField(body.name, 120);
+    const phone = cleanField(body.phone, 40);
+    const email = cleanField(body.email, 160);
+    const program = cleanField(body.program, 80);
+    const subject = cleanField(body.subject, 160) || 'General Inquiry';
+    const message = cleanField(body.message, 2000);
+    const source = body.source === 'admissions' ? 'admissions' : 'contact';
+
+    if (!name || !message) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide your name and message.'
+      });
+    }
+
+    if (!phone && !email) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a phone number or email address so we can respond.'
+      });
+    }
+
+    const inquiries = readJsonFile<Array<Record<string, string>>>('inquiries.json', []);
+    const newInquiry = {
+      id: `inq-${Date.now()}`,
+      name,
+      phone,
+      email,
+      program,
+      subject,
+      message,
+      source,
+      createdAt: new Date().toISOString()
+    };
+
+    inquiries.unshift(newInquiry);
+    writeJsonFile('inquiries.json', inquiries.slice(0, 500));
+
+    return res.status(201).json({
+      success: true,
+      message: 'Your inquiry has been submitted. The college office will review it shortly.',
+      data: { id: newInquiry.id }
+    });
+  } catch (err) {
+    console.error('Inquiry submission error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to submit your inquiry right now. Please try again later.'
+    });
+  }
 });
 
 // POST /api/translate - Convert Urdu text to English

@@ -36,8 +36,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const waNum = waObj?.number || (contact as any)?.whatsapp || '';
 
   const fbObj = contact?.socialMedia?.facebook;
-  const showFb = fbObj?.enabled !== false && (fbObj?.url || contact?.facebookUrl || (contact as any)?.facebook);
-  const fbUrl = fbObj?.url || contact?.facebookUrl || (contact as any)?.facebook || '';
+  const showFb = fbObj?.enabled !== false && Boolean(fbObj?.url || (contact as any)?.facebook);
+  const fbUrl = fbObj?.url || (contact as any)?.facebook || '';
 
   const navItems = [
     { id: 'home', label: 'Home' },
@@ -45,6 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'programs', label: 'Programs' },
     { id: 'faculty', label: 'Faculty' },
     { id: 'admissions', label: 'Admissions' },
+    { id: 'notices', label: 'Notices' },
     { id: 'gallery', label: 'Gallery' },
     { id: 'contact', label: 'Contact' },
   ];
@@ -125,18 +126,18 @@ export const Navbar: React.FC<NavbarProps> = ({
         </button>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-1 xl:gap-2">
-          {navItems.map((item, idx) => {
+        <nav className="hidden lg:flex items-center gap-1 xl:gap-1.5" aria-label="Main navigation">
+          {navItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => handleNavClick(item.id)}
-                style={idx === 4 ? { color: '#6c4545' } : undefined}
-                className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
+                className={`px-3 py-2 rounded-xl text-sm font-semibold transition-all whitespace-nowrap ${
                   isActive
                     ? 'bg-blue-900 text-white shadow-sm font-bold'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-blue-900'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-blue-900'
                 }`}
               >
                 {item.label}
@@ -148,8 +149,9 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Desktop Nav Actions */}
         <div className="hidden lg:flex items-center gap-3">
           <button
+            type="button"
             onClick={onAdminClick}
-            className="bg-blue-900 hover:bg-blue-800 text-white px-5 py-2 rounded-full text-xs font-bold shadow transition-all flex items-center gap-2"
+            className="bg-blue-900 hover:bg-blue-800 text-white px-4 py-2 rounded-full text-xs font-bold shadow transition-all flex items-center gap-2 whitespace-nowrap"
           >
             <ShieldAlert className="w-4 h-4 text-blue-300" />
             <span>{isAdminLoggedIn ? 'Admin Panel' : 'Admin Login'}</span>
@@ -159,9 +161,11 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Mobile Hamburger Button */}
         <div className="lg:hidden flex items-center gap-2">
           <button
+            type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="p-2 rounded-lg text-slate-700 hover:bg-slate-100 focus:outline-none"
-            aria-label="Toggle Navigation Menu"
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <X className="w-6 h-6 text-blue-700" /> : <Menu className="w-6 h-6 text-slate-800" />}
           </button>
@@ -171,12 +175,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Mobile Drawer Menu */}
       {mobileMenuOpen && (
         <div className="lg:hidden bg-slate-900 text-slate-100 border-t border-slate-800 py-3 px-4 shadow-xl animate-in slide-in-from-top-2">
-          <div className="flex flex-col space-y-1">
+          <nav className="flex flex-col space-y-1" aria-label="Mobile navigation">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => handleNavClick(item.id)}
                   className={`w-full text-left px-4 py-3 rounded-lg text-base font-bold flex items-center justify-between transition-all ${
                     isActive
@@ -188,7 +193,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </button>
               );
             })}
-          </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onAdminClick();
+              }}
+              className="w-full text-left px-4 py-3 mt-2 rounded-lg text-sm font-bold flex items-center gap-2 bg-amber-500 text-slate-950 hover:bg-amber-400 transition-all"
+            >
+              <ShieldAlert className="w-4 h-4" />
+              <span>{isAdminLoggedIn ? 'Admin Panel' : 'Admin Login'}</span>
+            </button>
+          </nav>
         </div>
       )}
     </header>

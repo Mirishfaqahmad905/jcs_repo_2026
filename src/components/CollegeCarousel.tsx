@@ -7,8 +7,7 @@ import {
   Sparkles,
   Maximize2,
   X,
-  GraduationCap,
-  Image as ImageIcon
+  GraduationCap
 } from 'lucide-react';
 import { CarouselSlide } from '../types';
 
@@ -22,7 +21,7 @@ export const CollegeCarousel: React.FC<CollegeCarouselProps> = ({ slides }) => {
   const [isPausedHover, setIsPausedHover] = useState<boolean>(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Filter active slides
   const activeSlides = slides && slides.length > 0 ? slides.filter(s => s.status !== 'hidden') : [];
@@ -101,6 +100,7 @@ export const CollegeCarousel: React.FC<CollegeCarouselProps> = ({ slides }) => {
             <img
               src={slide.imageUrl}
               alt={slide.title}
+              loading={idx === 0 ? 'eager' : 'lazy'}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-center transform transition-transform duration-10000 ease-out group-hover:scale-105"
             />
@@ -143,17 +143,21 @@ export const CollegeCarousel: React.FC<CollegeCarouselProps> = ({ slides }) => {
 
         {/* Manual Left & Right Navigation Arrows */}
         <button
+          type="button"
           onClick={handlePrev}
           className="absolute left-4 top-1/2 -translate-y-1/2 z-30 w-11 h-11 rounded-2xl bg-slate-950/60 hover:bg-blue-600 text-white backdrop-blur-md border border-white/20 flex items-center justify-center transition-all shadow-lg hover:scale-110 active:scale-95"
-          title="Previous"
+          title="Previous slide"
+          aria-label="Previous slide"
         >
           <ChevronLeft className="w-6 h-6" />
         </button>
 
         <button
+          type="button"
           onClick={handleNext}
           className="absolute right-4 top-1/2 -translate-y-1/2 z-30 w-11 h-11 rounded-2xl bg-slate-950/60 hover:bg-blue-600 text-white backdrop-blur-md border border-white/20 flex items-center justify-center transition-all shadow-lg hover:scale-110 active:scale-95"
-          title="Next"
+          title="Next slide"
+          aria-label="Next slide"
         >
           <ChevronRight className="w-6 h-6" />
         </button>
@@ -163,7 +167,9 @@ export const CollegeCarousel: React.FC<CollegeCarouselProps> = ({ slides }) => {
           {activeSlides.map((_, idx) => (
             <button
               key={idx}
+              type="button"
               onClick={() => setCurrentIndex(idx)}
+              aria-label={`Go to slide ${idx + 1}`}
               className={`h-2.5 rounded-full transition-all ${
                 idx === currentIndex
                   ? 'w-8 bg-amber-400 shadow-sm'
@@ -179,7 +185,9 @@ export const CollegeCarousel: React.FC<CollegeCarouselProps> = ({ slides }) => {
         {activeSlides.map((slide, idx) => (
           <button
             key={slide.id}
+            type="button"
             onClick={() => setCurrentIndex(idx)}
+            aria-label={`View slide ${idx + 1}: ${slide.title}`}
             className={`shrink-0 relative rounded-2xl overflow-hidden border-2 transition-all ${
               idx === currentIndex
                 ? 'border-blue-600 ring-2 ring-blue-500/40 scale-105 shadow-md'
@@ -189,6 +197,7 @@ export const CollegeCarousel: React.FC<CollegeCarouselProps> = ({ slides }) => {
             <img
               src={slide.imageUrl}
               alt={slide.title}
+              loading="lazy"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
@@ -202,9 +211,16 @@ export const CollegeCarousel: React.FC<CollegeCarouselProps> = ({ slides }) => {
 
       {/* Fullscreen Lightbox Modal */}
       {lightboxUrl && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/95 backdrop-blur-xl animate-in fade-in duration-200">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/95 backdrop-blur-xl animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setLightboxUrl(null)}
+        >
           <button
+            type="button"
             onClick={() => setLightboxUrl(null)}
+            aria-label="Close fullscreen preview"
             className="absolute top-6 right-6 p-3 bg-slate-800 hover:bg-red-600 text-white rounded-full transition-all z-50 shadow-2xl"
           >
             <X className="w-6 h-6" />

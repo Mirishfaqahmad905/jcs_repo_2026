@@ -24,7 +24,8 @@ import {
   Sparkles,
   Eye,
   EyeOff,
-  Check
+  Check,
+  Inbox
 } from 'lucide-react';
 
 import {
@@ -36,7 +37,8 @@ import {
   NotificationItem,
   GalleryItem,
   CollegeSettings,
-  CarouselSlide
+  CarouselSlide,
+  InquiryItem
 } from '../types';
 
 import {
@@ -66,6 +68,8 @@ import {
   adminAddCarouselSlide,
   adminUpdateCarouselSlide,
   adminDeleteCarouselSlide,
+  adminGetInquiries,
+  adminDeleteInquiry,
   adminGetSettings,
   adminUpdateSettings,
   changeAdminPassword,
@@ -80,7 +84,7 @@ interface AdminDashboardProps {
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onViewPublicSite }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'faculty' | 'programs' | 'admissions' | 'about' | 'contact' | 'notifications' | 'gallery' | 'carousel' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'faculty' | 'programs' | 'admissions' | 'about' | 'contact' | 'notifications' | 'gallery' | 'carousel' | 'inquiries' | 'settings'>('dashboard');
 
   // Master Data State
   const [faculty, setFaculty] = useState<Teacher[]>([]);
@@ -91,6 +95,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [carousel, setCarousel] = useState<CarouselSlide[]>([]);
+  const [inquiries, setInquiries] = useState<InquiryItem[]>([]);
   const [collegeSettings, setCollegeSettings] = useState<CollegeSettings | null>(null);
 
   // Status & Feedback messages
@@ -98,18 +103,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   // Modal / Form States
-  // 1. Faculty Form
+  // 1. Faculty Form (text-only, no photos, no invented defaults)
   const [teacherModalOpen, setTeacherModalOpen] = useState(false);
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
   const [teacherForm, setTeacherForm] = useState<Partial<Teacher>>({
     name: '',
     photo: '',
     subject: '',
-    designation: 'Lecturer',
-    qualification: 'M.Sc',
-    experience: '5 Years',
-    age: '30',
-    address: 'Mayar, Dir Lower',
+    designation: 'Faculty Member',
+    qualification: '',
+    experience: '',
+    age: '',
+    address: '',
     biography: '',
     status: 'active'
   });
@@ -117,26 +122,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   // 2. Program Form
   const [programModalOpen, setProgramModalOpen] = useState(false);
   const [editingProgram, setEditingProgram] = useState<Program | null>(null);
+  const [programSubjectsInput, setProgramSubjectsInput] = useState('');
   const [programForm, setProgramForm] = useState<Partial<Program>>({
     name: '',
     description: '',
-    eligibility: 'Matric Science',
-    duration: '2 Years',
+    subjects: [],
+    whoIsItFor: '',
+    eligibility: 'Matriculation (SSC) with Science',
+    duration: '2 Years (Part-I & Part-II)',
     status: 'active'
   });
 
   // 3. Notification Form
   const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [editingNotification, setEditingNotification] = useState<NotificationItem | null>(null);
   const [notifForm, setNotifForm] = useState<Partial<NotificationItem>>({
     title: '',
     message: '',
-    priority: 'high',
+    priority: 'medium',
     status: 'active',
-    showAsPopup: true
+    showAsPopup: false
   });
 
   // 4. Gallery Form
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
+  const [editingGalleryItem, setEditingGalleryItem] = useState<GalleryItem | null>(null);
   const [galleryForm, setGalleryForm] = useState<Partial<GalleryItem>>({
     title: '',
     description: '',
@@ -170,7 +180,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const [facData, progData, admData, abtData, conData, notData, galData, carData, setData] = await Promise.all([
+      const [facData, progData, admData, abtData, conData, notData, galData, carData, inqData, setData] = await Promise.all([
         adminGetFaculty(),
         adminGetPrograms(),
         adminGetAdmissions(),
@@ -179,6 +189,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         adminGetNotifications(),
         adminGetGallery(),
         adminGetCarousel(),
+        adminGetInquiries(),
         adminGetSettings()
       ]);
 
@@ -190,8 +201,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
       setNotifications(notData);
       setGallery(galData);
       setCarousel(carData);
+      setInquiries(inqData);
       setCollegeSettings(setData);
-    } catch (err) {
+    } catch {
       showFeedback('error', 'Failed to load data! Please refresh the page.');
     } finally {
       setLoading(false);
@@ -214,34 +226,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const handleOpenTeacherModal = (teacher: Teacher | null = null) => {
     if (teacher) {
       setEditingTeacher(teacher);
-      setTeacherForm(teacher);
+      setTeacherForm({ ...teacher, photo: '' });
     } else {
       setEditingTeacher(null);
       setTeacherForm({
         name: '',
-        photo: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
+        photo: '',
         subject: '',
-        designation: 'Lecturer',
-        qualification: 'M.Sc',
-        experience: '5 Years',
-        age: '30',
-        address: 'Mayar, Dir Lower',
+        designation: 'Faculty Member',
+        qualification: '',
+        experience: '',
+        age: '',
+        address: '',
         biography: '',
         status: 'active'
       });
     }
     setTeacherModalOpen(true);
-  };
-
-  const handleTeacherPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const compressedDataUri = await compressImageFile(file, 800, 800, 0.75);
-      setTeacherForm(prev => ({ ...prev, photo: compressedDataUri }));
-    } catch (err) {
-      showFeedback('error', 'Failed to upload photo!');
-    }
   };
 
   const handleSaveTeacher = async (e: React.FormEvent) => {
@@ -302,15 +303,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
     if (prog) {
       setEditingProgram(prog);
       setProgramForm(prog);
+      setProgramSubjectsInput(Array.isArray(prog.subjects) ? prog.subjects.join(', ') : '');
     } else {
       setEditingProgram(null);
       setProgramForm({
         name: '',
         description: '',
-        eligibility: 'Matric Science (Minimum 50% Marks)',
-        duration: '2 Years',
+        subjects: [],
+        whoIsItFor: '',
+        eligibility: 'Matriculation (SSC) with Science',
+        duration: '2 Years (Part-I & Part-II)',
         status: 'active'
       });
+      setProgramSubjectsInput('');
     }
     setProgramModalOpen(true);
   };
@@ -322,19 +327,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
       return;
     }
 
+    const payload: Partial<Program> = {
+      ...programForm,
+      subjects: programSubjectsInput
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    };
+
     if (editingProgram) {
-      const res = await adminUpdateProgram(editingProgram.id, programForm);
+      const res = await adminUpdateProgram(editingProgram.id, payload);
       if (res.success) {
         showFeedback('success', 'Program updated successfully.');
         setProgramModalOpen(false);
         loadAllData();
+      } else {
+        showFeedback('error', res.message || 'Failed to update program.');
       }
     } else {
-      const res = await adminAddProgram(programForm);
+      const res = await adminAddProgram(payload);
       if (res.success) {
         showFeedback('success', 'New program added successfully.');
         setProgramModalOpen(false);
         loadAllData();
+      } else {
+        showFeedback('error', res.message || 'Failed to add program.');
       }
     }
   };
@@ -401,18 +418,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
      HANDLERS: NOTIFICATIONS
      ========================================================================== */
 
+  const handleOpenNotifModal = (notif: NotificationItem | null = null) => {
+    if (notif) {
+      setEditingNotification(notif);
+      setNotifForm(notif);
+    } else {
+      setEditingNotification(null);
+      setNotifForm({
+        title: '',
+        message: '',
+        priority: 'medium',
+        status: 'active',
+        showAsPopup: false
+      });
+    }
+    setNotifModalOpen(true);
+  };
+
   const handleSaveNotification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!notifForm.title || !notifForm.message) {
       showFeedback('error', 'Both title and message are required.');
       return;
     }
-    const res = await adminAddNotification(notifForm);
-    if (res.success) {
-      showFeedback('success', 'Notification published.');
-      setNotifModalOpen(false);
-      setNotifForm({ title: '', message: '', priority: 'high', status: 'active', showAsPopup: true });
-      loadAllData();
+
+    if (editingNotification) {
+      const res = await adminUpdateNotification(editingNotification.id, notifForm);
+      if (res.success) {
+        showFeedback('success', 'Notification updated.');
+        setNotifModalOpen(false);
+        setEditingNotification(null);
+        loadAllData();
+      } else {
+        showFeedback('error', res.message || 'Failed to update notification.');
+      }
+    } else {
+      const res = await adminAddNotification(notifForm);
+      if (res.success) {
+        showFeedback('success', 'Notification published.');
+        setNotifModalOpen(false);
+        setNotifForm({ title: '', message: '', priority: 'medium', status: 'active', showAsPopup: false });
+        loadAllData();
+      } else {
+        showFeedback('error', res.message || 'Failed to publish notification.');
+      }
     }
   };
 
@@ -433,13 +482,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
      HANDLERS: GALLERY
      ========================================================================== */
 
+  const handleOpenGalleryModal = (item: GalleryItem | null = null) => {
+    if (item) {
+      setEditingGalleryItem(item);
+      setGalleryForm(item);
+    } else {
+      setEditingGalleryItem(null);
+      setGalleryForm({ title: '', description: '', imageUrl: '', category: 'Events', status: 'active' });
+    }
+    setGalleryModalOpen(true);
+  };
+
   const handleGalleryPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const compressed = await compressImageFile(file, 1200, 1200, 0.8);
       setGalleryForm(prev => ({ ...prev, imageUrl: compressed }));
-    } catch (err) {
+    } catch {
       showFeedback('error', 'Failed to upload gallery image!');
     }
   };
@@ -450,12 +510,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
       showFeedback('error', 'Title and image are required.');
       return;
     }
-    const res = await adminAddGalleryItem(galleryForm);
-    if (res.success) {
-      showFeedback('success', 'Image added to gallery.');
-      setGalleryModalOpen(false);
-      setGalleryForm({ title: '', description: '', imageUrl: '', category: 'Events', status: 'active' });
-      loadAllData();
+
+    if (editingGalleryItem) {
+      const res = await adminUpdateGalleryItem(editingGalleryItem.id, galleryForm);
+      if (res.success) {
+        showFeedback('success', 'Gallery item updated.');
+        setGalleryModalOpen(false);
+        setEditingGalleryItem(null);
+        loadAllData();
+      } else {
+        showFeedback('error', res.message || 'Failed to update gallery item.');
+      }
+    } else {
+      const res = await adminAddGalleryItem(galleryForm);
+      if (res.success) {
+        showFeedback('success', 'Image added to gallery.');
+        setGalleryModalOpen(false);
+        setGalleryForm({ title: '', description: '', imageUrl: '', category: 'Events', status: 'active' });
+        loadAllData();
+      } else {
+        showFeedback('error', res.message || 'Failed to add gallery item.');
+      }
     }
   };
 
@@ -468,6 +543,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
       loadAllData();
     } else {
       showFeedback('error', res?.message || 'Failed to delete gallery item!');
+    }
+  };
+
+  /* ==========================================================================
+     HANDLERS: INQUIRIES
+     ========================================================================== */
+
+  const handleDeleteInquiry = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this inquiry?')) return;
+    const res = await adminDeleteInquiry(id);
+    if (res?.success) {
+      setInquiries(prev => prev.filter(item => String(item.id).trim() !== String(id).trim()));
+      showFeedback('success', res.message || 'Inquiry deleted.');
+    } else {
+      showFeedback('error', res?.message || 'Failed to delete inquiry.');
     }
   };
 
@@ -577,9 +667,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
     { id: 'admissions', label: 'Admissions', icon: GraduationCap },
     { id: 'about', label: 'About College', icon: Building2 },
     { id: 'contact', label: 'Contact', icon: PhoneCall },
-    { id: 'notifications', label: 'Notifications', icon: Bell },
+    { id: 'notifications', label: 'Notices / Posts', icon: Bell },
     { id: 'gallery', label: 'Gallery', icon: Image },
     { id: 'carousel', label: 'Carousel Slides', icon: Sparkles },
+    { id: 'inquiries', label: `Inquiries (${inquiries.length})`, icon: Inbox },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
@@ -746,17 +837,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         {/* TAB 2: FACULTY MANAGEMENT */}
         {activeTab === 'faculty' && (
           <div className="space-y-6 text-left">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-4">
               <div>
                 <h1 className="text-3xl font-extrabold text-white">Faculty Management</h1>
-                <p className="text-slate-400 text-xs mt-1">Manage teachers list, photos, experience, age, and biographies.</p>
+                <p className="text-slate-400 text-xs mt-1">Manage faculty names, subjects, and roles (text-only display, no photos).</p>
               </div>
               <button
+                type="button"
                 onClick={() => handleOpenTeacherModal()}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow"
+                className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                Add Teacher
+                Add Faculty Member
               </button>
             </div>
 
@@ -765,11 +857,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="bg-slate-950 text-blue-300 border-b border-slate-800">
-                      <th className="p-3.5">Photo</th>
                       <th className="p-3.5">Name</th>
-                      <th className="p-3.5">Subject</th>
+                      <th className="p-3.5">Subject / Role</th>
                       <th className="p-3.5">Designation</th>
-                      <th className="p-3.5">Qualification</th>
                       <th className="p-3.5">Status</th>
                       <th className="p-3.5 text-center">Actions</th>
                     </tr>
@@ -777,19 +867,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                   <tbody className="divide-y divide-slate-800">
                     {faculty.map((teacher) => (
                       <tr key={teacher.id} className="hover:bg-slate-800/50">
-                        <td className="p-3.5">
-                          <img
-                            src={teacher.photo}
-                            alt={teacher.name}
-                            className="w-12 h-12 rounded-xl object-cover ring-2 ring-blue-500/60"
-                          />
-                        </td>
                         <td className="p-3.5 font-bold text-white">{teacher.name}</td>
                         <td className="p-3.5 text-blue-300 font-semibold">{teacher.subject}</td>
-                        <td className="p-3.5 text-slate-300">{teacher.designation}</td>
-                        <td className="p-3.5 text-slate-400">{teacher.qualification}</td>
+                        <td className="p-3.5 text-slate-300">{teacher.designation || '—'}</td>
                         <td className="p-3.5">
                           <button
+                            type="button"
                             onClick={() => handleToggleTeacherStatus(teacher)}
                             className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
                               teacher.status === 'active' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40' : 'bg-red-950 text-red-300 border border-red-500/40'
@@ -801,6 +884,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                         <td className="p-3.5">
                           <div className="flex items-center justify-center gap-2">
                             <button
+                              type="button"
                               onClick={() => handleOpenTeacherModal(teacher)}
                               className="p-2 bg-blue-900/60 hover:bg-blue-900 text-blue-200 rounded-lg text-xs"
                               title="Edit"
@@ -808,6 +892,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                               <Edit className="w-4 h-4" />
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleDeleteTeacher(teacher.id)}
                               className="p-2 bg-red-950 hover:bg-red-900 text-red-300 rounded-lg text-xs"
                               title="Delete"
@@ -828,10 +913,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         {/* TAB 3: PROGRAMS MANAGEMENT */}
         {activeTab === 'programs' && (
           <div className="space-y-6 text-left">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-4">
               <div>
                 <h1 className="text-3xl font-extrabold text-white">Programs Management</h1>
-                <p className="text-slate-400 text-xs mt-1">Update details and eligibility for Pre-Medical, Pre-Engineering, Computer Science, and Arts.</p>
+                <p className="text-slate-400 text-xs mt-1">Manage descriptions, subjects, eligibility, and details for Pre-Medical, Pre-Engineering, and Computer Science.</p>
               </div>
               <button
                 onClick={() => handleOpenProgramModal()}
@@ -1694,7 +1779,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                     <label className="block text-xs font-bold text-slate-400 mb-1">Google Maps Direct Link</label>
                     <input
                       type="url"
-                      value={contact.map?.googleMapsUrl || contact.mapUrl || (contact as any).mapUrl || ''}
+                      value={contact.map?.googleMapsUrl || ''}
                       onChange={(e) =>
                         setContact({
                           ...contact,
@@ -1729,17 +1814,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         {/* TAB 7: NOTIFICATIONS */}
         {activeTab === 'notifications' && (
           <div className="space-y-6 text-left">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-4">
               <div>
-                <h1 className="text-3xl font-extrabold text-white">Notifications</h1>
-                <p className="text-slate-400 text-xs mt-1">Publish popups and ticker notices on the website.</p>
+                <h1 className="text-3xl font-extrabold text-white">Notices / Posts</h1>
+                <p className="text-slate-400 text-xs mt-1">Add, edit, or remove notices shown on the website.</p>
               </div>
               <button
-                onClick={() => setNotifModalOpen(true)}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow"
+                type="button"
+                onClick={() => handleOpenNotifModal()}
+                className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                Issue New Notification
+                Add Notice
               </button>
             </div>
 
@@ -1747,12 +1833,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
               {notifications.map((n) => (
                 <div key={n.id} className="bg-slate-900 p-5 rounded-2xl border border-slate-800 flex items-center justify-between gap-4">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded capitalize ${
                         n.status === 'active' ? 'bg-emerald-950 text-emerald-300' : 'bg-red-950 text-red-300'
                       }`}>
                         {n.status}
                       </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-300 capitalize">
+                        {n.priority}
+                      </span>
+                      {n.date && (
+                        <span className="text-[11px] text-slate-400">{n.date}</span>
+                      )}
                       {n.showAsPopup && (
                         <span className="bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded">
                           Popup Active
@@ -1763,13 +1855,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                     <p className="text-xs text-slate-300">{n.message}</p>
                   </div>
 
-                  <button
-                    onClick={() => handleDeleteNotification(n.id)}
-                    className="p-2 bg-red-950 hover:bg-red-900 text-red-300 rounded-lg text-xs shrink-0"
-                    title="Delete"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenNotifModal(n)}
+                      className="p-2 bg-blue-900/60 hover:bg-blue-900 text-blue-200 rounded-lg text-xs"
+                      title="Edit"
+                    >
+                      <Edit className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteNotification(n.id)}
+                      className="p-2 bg-red-950 hover:bg-red-900 text-red-300 rounded-lg text-xs"
+                      title="Delete"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1779,14 +1882,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         {/* TAB 8: GALLERY */}
         {activeTab === 'gallery' && (
           <div className="space-y-6 text-left">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-4">
               <div>
                 <h1 className="text-3xl font-extrabold text-white">Photo Gallery</h1>
-                <p className="text-slate-400 text-xs mt-1">Add photos of science exhibitions and college events.</p>
+                <p className="text-slate-400 text-xs mt-1">Add, edit, or delete gallery photos.</p>
               </div>
               <button
-                onClick={() => setGalleryModalOpen(true)}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow"
+                type="button"
+                onClick={() => handleOpenGalleryModal()}
+                className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 Add Image
@@ -1795,18 +1899,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {gallery.map((g) => (
-                <div key={g.id} className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden space-y-3 p-4">
-                  <div className="h-44 rounded-xl overflow-hidden bg-slate-950">
-                    <img src={g.imageUrl} alt={g.title} className="w-full h-full object-cover" />
+                <div key={g.id} className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden space-y-3 p-4 flex flex-col justify-between">
+                  <div className="space-y-3">
+                    <div className="h-44 rounded-xl overflow-hidden bg-slate-950">
+                      <img src={g.imageUrl} alt={g.title} loading="lazy" className="w-full h-full object-cover" />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="bg-slate-800 text-blue-300 font-bold px-2 py-0.5 rounded">{g.category}</span>
+                      <span className={`font-bold px-2 py-0.5 rounded capitalize ${
+                        g.status === 'active' ? 'bg-emerald-950 text-emerald-300' : 'bg-red-950 text-red-300'
+                      }`}>
+                        {g.status}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-blue-300 text-base">{g.title}</h4>
+                    <p className="text-xs text-slate-400 line-clamp-2">{g.description}</p>
                   </div>
-                  <h4 className="font-bold text-blue-300 text-base">{g.title}</h4>
-                  <p className="text-xs text-slate-400 line-clamp-2">{g.description}</p>
-                  <button
-                    onClick={() => handleDeleteGalleryItem(g.id)}
-                    className="w-full bg-red-950 hover:bg-red-900 text-red-300 font-bold py-1.5 rounded-lg text-xs"
-                  >
-                    Delete
-                  </button>
+                  <div className="flex items-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenGalleryModal(g)}
+                      className="flex-1 bg-blue-900/60 hover:bg-blue-900 text-blue-200 font-bold py-1.5 rounded-lg text-xs inline-flex items-center justify-center gap-1"
+                    >
+                      <Edit className="w-3.5 h-3.5" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteGalleryItem(g.id)}
+                      className="flex-1 bg-red-950 hover:bg-red-900 text-red-300 font-bold py-1.5 rounded-lg text-xs inline-flex items-center justify-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1891,6 +2017,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* TAB 8.7: INQUIRIES */}
+        {activeTab === 'inquiries' && (
+          <div className="space-y-6 text-left">
+            <div>
+              <h1 className="text-3xl font-extrabold text-white">Inquiries</h1>
+              <p className="text-slate-400 text-xs mt-1">Messages submitted through the Admissions and Contact forms.</p>
+            </div>
+
+            {inquiries.length === 0 ? (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-2">
+                <Inbox className="w-10 h-10 text-slate-500 mx-auto" />
+                <p className="text-slate-300 font-bold">No inquiries yet</p>
+                <p className="text-xs text-slate-500">New contact and admission inquiries will appear here.</p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {inquiries.map((inq) => (
+                  <div key={inq.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-start justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="bg-blue-900 text-blue-200 text-[10px] font-bold px-2 py-0.5 rounded uppercase">
+                          {inq.source}
+                        </span>
+                        {inq.program && (
+                          <span className="bg-slate-800 text-slate-200 text-[10px] font-bold px-2 py-0.5 rounded">
+                            {inq.program}
+                          </span>
+                        )}
+                        <span className="text-[11px] text-slate-400">
+                          {inq.createdAt ? new Date(inq.createdAt).toLocaleString() : ''}
+                        </span>
+                      </div>
+                      <h4 className="font-bold text-white text-base">{inq.name}</h4>
+                      <p className="text-xs text-blue-300">
+                        {[inq.phone, inq.email].filter(Boolean).join(' • ')}
+                      </p>
+                      <p className="text-xs font-semibold text-slate-200">{inq.subject}</p>
+                      <p className="text-xs text-slate-400 whitespace-pre-line">{inq.message}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteInquiry(inq.id)}
+                      className="p-2 bg-red-950 hover:bg-red-900 text-red-300 rounded-lg text-xs shrink-0"
+                      title="Delete inquiry"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -2145,19 +2325,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                 />
               </div>
 
-              {/* Photo Upload with Compression */}
-              <div>
-                <label className="block text-slate-300 font-bold mb-1">Upload Teacher Photo</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleTeacherPhotoUpload}
-                  className="w-full text-xs text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-blue-600 file:text-white file:font-bold hover:file:bg-blue-700"
-                />
-                {teacherForm.photo && (
-                  <img src={teacherForm.photo} alt="Preview" className="w-16 h-16 rounded-xl object-cover mt-2 ring-2 ring-blue-500" />
-                )}
-              </div>
+              <p className="text-[11px] text-slate-400">
+                Faculty entries are displayed as clean text-only cards without photos on the public website.
+              </p>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
                 <button
@@ -2211,6 +2381,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
               </div>
 
               <div>
+                <label className="block text-slate-300 font-bold mb-1">Subjects (comma separated)</label>
+                <input
+                  type="text"
+                  value={programSubjectsInput}
+                  onChange={(e) => setProgramSubjectsInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
+                  placeholder="Biology, Chemistry, Physics, English"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Who It Is For</label>
+                <textarea
+                  rows={2}
+                  value={programForm.whoIsItFor || ''}
+                  onChange={(e) => setProgramForm({ ...programForm, whoIsItFor: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
+                />
+              </div>
+
+              <div>
                 <label className="block text-slate-300 font-bold mb-1">Eligibility</label>
                 <input
                   type="text"
@@ -2220,14 +2411,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                 />
               </div>
 
-              <div>
-                <label className="block text-slate-300 font-bold mb-1">Duration</label>
-                <input
-                  type="text"
-                  value={programForm.duration || ''}
-                  onChange={(e) => setProgramForm({ ...programForm, duration: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Duration</label>
+                  <input
+                    type="text"
+                    value={programForm.duration || ''}
+                    onChange={(e) => setProgramForm({ ...programForm, duration: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Status</label>
+                  <select
+                    value={programForm.status || 'active'}
+                    onChange={(e) => setProgramForm({ ...programForm, status: e.target.value as 'active' | 'inactive' })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
+                  >
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </select>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
@@ -2255,7 +2459,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 text-left shadow-2xl">
             <h3 className="text-xl font-bold text-white border-b border-slate-800 pb-2">
-              Issue New Notification or Popup
+              {editingNotification ? 'Edit Notice / Post' : 'Add Notice / Post'}
             </h3>
 
             <form onSubmit={handleSaveNotification} className="space-y-4 text-xs sm:text-sm">
@@ -2281,6 +2485,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                 />
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Priority</label>
+                  <select
+                    value={notifForm.priority || 'medium'}
+                    onChange={(e) => setNotifForm({ ...notifForm, priority: e.target.value as NotificationItem['priority'] })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
+                  >
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Status</label>
+                  <select
+                    value={notifForm.status || 'active'}
+                    onChange={(e) => setNotifForm({ ...notifForm, status: e.target.value as NotificationItem['status'] })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
+                  >
+                    <option value="active">Active</option>
+                    <option value="expired">Expired</option>
+                  </select>
+                </div>
+              </div>
+
               <div className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -2297,7 +2528,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setNotifModalOpen(false)}
+                  onClick={() => { setNotifModalOpen(false); setEditingNotification(null); }}
                   className="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-xl font-bold"
                 >
                   Cancel
@@ -2306,7 +2537,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                   type="submit"
                   className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-6 py-2 rounded-xl shadow"
                 >
-                  Publish
+                  {editingNotification ? 'Save Changes' : 'Publish'}
                 </button>
               </div>
             </form>
@@ -2317,9 +2548,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
       {/* Gallery Modal */}
       {galleryModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 text-left shadow-2xl">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 text-left shadow-2xl max-h-[90vh] overflow-y-auto">
             <h3 className="text-xl font-bold text-white border-b border-slate-800 pb-2">
-              Add Image to Gallery
+              {editingGalleryItem ? 'Edit Gallery Item' : 'Add Image to Gallery'}
             </h3>
 
             <form onSubmit={handleSaveGalleryItem} className="space-y-4 text-xs sm:text-sm">
@@ -2344,13 +2575,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                 />
               </div>
 
-              <div>
-                <label className="block text-slate-300 font-bold mb-1">Upload Photo</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Category</label>
+                  <input
+                    type="text"
+                    value={galleryForm.category || ''}
+                    onChange={(e) => setGalleryForm({ ...galleryForm, category: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Status</label>
+                  <select
+                    value={galleryForm.status || 'active'}
+                    onChange={(e) => setGalleryForm({ ...galleryForm, status: e.target.value as GalleryItem['status'] })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white"
+                  >
+                    <option value="active">Active</option>
+                    <option value="hidden">Hidden</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-slate-300 font-bold">Upload Photo or Enter Image URL *</label>
                 <input
                   type="file"
                   accept="image/*"
                   onChange={handleGalleryPhotoUpload}
                   className="w-full text-xs text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-blue-600 file:text-white file:font-bold hover:file:bg-blue-700"
+                />
+                <input
+                  type="text"
+                  placeholder="or image URL (https://...)"
+                  value={galleryForm.imageUrl || ''}
+                  onChange={(e) => setGalleryForm({ ...galleryForm, imageUrl: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-white text-xs"
                 />
                 {galleryForm.imageUrl && (
                   <img src={galleryForm.imageUrl} alt="Preview" className="w-24 h-24 rounded-xl object-cover mt-2 ring-2 ring-blue-500" />
@@ -2360,7 +2621,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setGalleryModalOpen(false)}
+                  onClick={() => { setGalleryModalOpen(false); setEditingGalleryItem(null); }}
                   className="bg-slate-800 hover:bg-slate-700 text-slate-300 px-4 py-2 rounded-xl font-bold"
                 >
                   Cancel
@@ -2369,7 +2630,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                   type="submit"
                   className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-6 py-2 rounded-xl shadow"
                 >
-                  Upload
+                  {editingGalleryItem ? 'Save Changes' : 'Upload'}
                 </button>
               </div>
             </form>

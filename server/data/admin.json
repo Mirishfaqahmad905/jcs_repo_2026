@@ -1,5 +1,5 @@
 {
-  "username": "jcsmayar",
+  "username": "admin",
   "passwordHash": "$2b$10$5OHfAr0Og/9VX5/O3F4l1umllUOzrPO/ddJCMww1uvWBPx1LC/1hq",
   "jwtSecret": "jcs_mayar_secret_token_key_2026_dir_lower"
 }

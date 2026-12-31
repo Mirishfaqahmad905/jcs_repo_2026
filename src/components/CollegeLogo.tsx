@@ -19,7 +19,7 @@ export const CollegeLogo: React.FC<CollegeLogoProps> = ({ className = '', size =
       <div className={`${sizeClasses[size]} shrink-0 rounded-full bg-slate-900 p-0.5 shadow-md ring-2 ring-amber-400/80 overflow-hidden flex items-center justify-center`}>
         <img 
           src="/logo.svg" 
-          alt="جمال کالج آف سائنس، مایار" 
+          alt="Jamal College of Sciences, Mayar logo" 
           className="w-full h-full object-contain"
           onError={(e) => {
             // Fallback if SVG fails
