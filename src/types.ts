@@ -141,10 +141,32 @@ export interface CollegeSettings {
   logoUrl: string;
   websiteTitle: string;
   description: string;
+  established?: string;
+  statsNote?: string;
   popupEnabled: boolean;
   popupDelay: number;
   popupMessage: string;
   theme: string;
+}
+
+export interface CollegeStats {
+  collegeName: string;
+  established: string;
+  programsCount: number;
+  activePrograms: number;
+  facultyCount: number;
+  activeFaculty: number;
+  noticesCount: number;
+  activeNotices: number;
+  galleryCount: number;
+  activeGallery: number;
+  admissionsStatus: 'open' | 'closed';
+  statsNote?: string;
+  inquiriesCount?: number;
+  unreadInquiriesCount?: number;
+  contactMessagesCount?: number;
+  unreadContactMessagesCount?: number;
+  storageMode?: 'blob' | 'fallback';
 }
 
 export interface CollegeInfo {
@@ -167,6 +189,8 @@ export interface CarouselSlide {
   order: number;
 }
 
+export type InquiryStatus = 'new' | 'read' | 'resolved';
+
 export interface InquiryItem {
   id: string;
   name: string;
@@ -176,5 +200,7 @@ export interface InquiryItem {
   subject: string;
   message: string;
   source: 'contact' | 'admissions';
+  status?: InquiryStatus;
   createdAt: string;
+  updatedAt?: string;
 }

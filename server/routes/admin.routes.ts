@@ -1,786 +1,964 @@
 import { Router } from 'express';
 import type { Response } from 'express';
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { readJsonFile, writeJsonFile } from '../dataStore.js';
-import { DEFAULT_ADMIN } from '../defaultAdmin.js';
+import {
+  readCollection,
+  writeCollection,
+  readJsonFile,
+  isServerlessEnv,
+  getStorageMode
+} from '../dataStore.js';
+import {
+  DEFAULT_ADMIN,
+  getEffectiveAdminUsername,
+  getEffectiveJwtSecret,
+  verifyAdminPassword,
+  isEnvPasswordActive
+} from '../defaultAdmin.js';
 import type { AdminConfig } from '../defaultAdmin.js';
 import { requireAdminAuth } from '../middleware/auth.middleware.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
-import type { Teacher, Program, AdmissionInfo, AboutInfo, ContactInfo, NotificationItem, GalleryItem, CollegeSettings, CarouselSlide } from '../../src/types.js';
+import {
+  asyncHandler,
+  cleanString,
+  isPlainObject,
+  isValidSafeUrl,
+  sanitizePhoneNumber,
+  validateTeacherInput,
+  validateProgramInput,
+  validateNotificationInput,
+  validateGalleryInput,
+  validateCarouselInput,
+  validateAdmissionsInput,
+  validateAboutInput,
+  validateSettingsInput,
+  validateInquiryStatus
+} from '../validation.js';
+import {
+  DEFAULT_COLLEGE,
+  DEFAULT_FACULTY,
+  DEFAULT_PROGRAMS,
+  DEFAULT_ADMISSIONS,
+  DEFAULT_ABOUT,
+  DEFAULT_CONTACT,
+  DEFAULT_NOTIFICATIONS,
+  DEFAULT_GALLERY,
+  DEFAULT_SETTINGS,
+  DEFAULT_CAROUSEL
+} from '../../src/data/defaults.js';
+import type {
+  Teacher,
+  Program,
+  AdmissionInfo,
+  AboutInfo,
+  ContactInfo,
+  NotificationItem,
+  GalleryItem,
+  CollegeSettings,
+  CollegeStats,
+  CarouselSlide,
+  InquiryItem
+} from '../../src/types.js';
 
 const router = Router();
 
-// Protect all admin routes
+// Protect all admin routes (401 JSON when unauthenticated)
 router.use(requireAdminAuth);
+
+function setNoStore(res: Response) {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+}
+
+/* ==========================================================================
+   ADMIN STATS
+   ========================================================================== */
+
+router.get(
+  '/stats',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const [programs, faculty, notifications, gallery, admissions, settings, college, inquiries, messages] =
+      await Promise.all([
+        readCollection<Program[]>('programs.json', DEFAULT_PROGRAMS),
+        readCollection<Teacher[]>('faculty.json', DEFAULT_FACULTY),
+        readCollection<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS),
+        readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY),
+        readCollection<AdmissionInfo>('admissions.json', DEFAULT_ADMISSIONS),
+        readCollection<CollegeSettings>('settings.json', DEFAULT_SETTINGS),
+        readCollection('college.json', DEFAULT_COLLEGE),
+        readCollection<InquiryItem[]>('inquiries.json', []),
+        readCollection<InquiryItem[]>('contact-messages.json', [])
+      ]);
+
+    const progList = Array.isArray(programs) ? programs : [];
+    const facList = Array.isArray(faculty) ? faculty : [];
+    const notifList = Array.isArray(notifications) ? notifications : [];
+    const galList = Array.isArray(gallery) ? gallery : [];
+    const inqList = Array.isArray(inquiries) ? inquiries : [];
+    const msgList = Array.isArray(messages) ? messages : [];
+
+    const stats: CollegeStats = {
+      collegeName: settings?.collegeName || DEFAULT_SETTINGS.collegeName,
+      established: settings?.established || college?.established || DEFAULT_COLLEGE.established,
+      programsCount: progList.length,
+      activePrograms: progList.filter((p) => p.status !== 'inactive').length,
+      facultyCount: facList.length,
+      activeFaculty: facList.filter((f) => f.status !== 'disabled').length,
+      noticesCount: notifList.length,
+      activeNotices: notifList.filter((n) => n.status !== 'expired').length,
+      galleryCount: galList.length,
+      activeGallery: galList.filter((g) => g.status !== 'hidden').length,
+      admissionsStatus: admissions?.status === 'closed' ? 'closed' : 'open',
+      statsNote: settings?.statsNote || '',
+      inquiriesCount: inqList.length,
+      unreadInquiriesCount: inqList.filter((i) => !i.status || i.status === 'new').length,
+      contactMessagesCount: msgList.length,
+      unreadContactMessagesCount: msgList.filter((m) => !m.status || m.status === 'new').length,
+      storageMode: getStorageMode()
+    };
+
+    return res.json({ success: true, data: stats });
+  })
+);
 
 /* ==========================================================================
    ADMIN CHANGE PASSWORD
    ========================================================================== */
 
-// POST /api/admin/change-password
-router.post('/change-password', async (req: AuthenticatedRequest, res: Response) => {
-  const { currentPassword, newPassword, confirmPassword } = req.body ?? {};
+router.post(
+  '/change-password',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    if (isEnvPasswordActive() || isServerlessEnv()) {
+      return res.status(400).json({
+        success: false,
+        message: 'On Vercel production, update ADMIN_PASSWORD in Project Settings → Environment Variables and redeploy.'
+      });
+    }
 
-  if (!currentPassword || !newPassword || !confirmPassword) {
-    return res.status(400).json({ success: false, message: 'تمام فیلڈز پر کرنا لازمی ہے۔ (All password fields required)' });
-  }
+    const { currentPassword, newPassword, confirmPassword } = req.body ?? {};
+    if (
+      typeof currentPassword !== 'string' ||
+      typeof newPassword !== 'string' ||
+      typeof confirmPassword !== 'string' ||
+      !currentPassword ||
+      !newPassword ||
+      !confirmPassword
+    ) {
+      return res.status(400).json({ success: false, message: 'All password fields are required.' });
+    }
 
-  if (newPassword !== confirmPassword) {
-    return res.status(400).json({ success: false, message: 'نیا پاس ورڈ اور ہدف پاس ورڈ یکساں نہیں ہیں۔ (Passwords do not match)' });
-  }
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({ success: false, message: 'New password and confirmation do not match.' });
+    }
 
-  if (newPassword.length < 4) {
-    return res.status(400).json({ success: false, message: 'نیا پاس ورڈ کم از کم 4 حروف پر مشتمل ہونا چاہیے۔ (Minimum 4 characters required)' });
-  }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ success: false, message: 'New password must be between 6 and 128 characters.' });
+    }
 
-  const adminData = readJsonFile<AdminConfig>('admin.json', DEFAULT_ADMIN);
-  const passwordHash = process.env.ADMIN_PASSWORD_HASH || adminData?.passwordHash || DEFAULT_ADMIN.passwordHash;
-  const secret = process.env.JWT_SECRET || adminData?.jwtSecret || DEFAULT_ADMIN.jwtSecret;
-  if (!secret || !passwordHash) {
-    return res.status(500).json({ success: false, message: 'Authentication configuration is unavailable.' });
-  }
+    const stored = readJsonFile<AdminConfig>('admin.json', DEFAULT_ADMIN);
+    const isCurrentMatch = await verifyAdminPassword(currentPassword, stored);
+    if (!isCurrentMatch) {
+      return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
+    }
 
-  // Verify current password
-  const isCurrentMatch = await bcrypt.compare(currentPassword, passwordHash);
-  if (!isCurrentMatch) {
-    return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
-  }
+    const username = getEffectiveAdminUsername(stored);
+    const secret = getEffectiveJwtSecret(stored);
+    const newHash = await bcrypt.hash(newPassword, 10);
 
-  // Hash new password
-  const newHash = await bcrypt.hash(newPassword, 10);
+    const saved = await writeCollection<AdminConfig>('admin.json', {
+      username,
+      passwordHash: newHash,
+      jwtSecret: secret
+    });
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to update password.' });
+    }
 
-  const updatedAdminData: AdminConfig = {
-    username: adminData?.username || DEFAULT_ADMIN.username,
-    passwordHash: newHash,
-    jwtSecret: secret
-  };
-
-  const saved = writeJsonFile('admin.json', updatedAdminData);
-
-  if (!saved) {
-    return res.status(500).json({ success: false, message: 'Failed to update password.' });
-  }
-
-  // Issue updated JWT token
-  const newToken = jwt.sign(
-    { username: adminData.username },
-    secret,
-    { expiresIn: '24h' }
-  );
-
-  return res.json({
-    success: true,
-    message: 'Password updated successfully.',
-    token: newToken
-  });
-});
+    const newToken = jwt.sign({ username }, secret, { expiresIn: '24h' });
+    return res.json({ success: true, message: 'Password updated successfully.', token: newToken });
+  })
+);
 
 /* ==========================================================================
-   FACULTY MANAGEMENT
+   FACULTY MANAGEMENT (photo always forced empty)
    ========================================================================== */
 
-// GET /api/admin/faculty
-router.get('/faculty', (_req: AuthenticatedRequest, res: Response) => {
-  const faculty = readJsonFile<Teacher[]>('faculty.json', []);
-  return res.json({ success: true, data: faculty });
-});
+router.get(
+  '/faculty',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const faculty = await readCollection<Teacher[]>('faculty.json', DEFAULT_FACULTY);
+    const list = (Array.isArray(faculty) ? faculty : []).map((f) => ({ ...f, photo: '' }));
+    return res.json({ success: true, data: list });
+  })
+);
 
-// POST /api/admin/faculty
-router.post('/faculty', (req: AuthenticatedRequest, res: Response) => {
-  const { name, subject, designation, qualification, experience, age, address, biography, photo, status } = req.body ?? {};
+router.post(
+  '/faculty',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const validated = validateTeacherInput(req.body);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
 
-  if (typeof name !== 'string' || typeof subject !== 'string' || !name.trim() || !subject.trim()) {
-    return res.status(400).json({ success: false, message: 'Name and subject are required.' });
-  }
+    const faculty = await readCollection<Teacher[]>('faculty.json', DEFAULT_FACULTY);
+    const list = Array.isArray(faculty) ? faculty : [];
+    const newTeacher: Teacher = { id: makeId('teacher'), ...validated.value, photo: '' };
 
-  const faculty = readJsonFile<Teacher[]>('faculty.json', []);
-  const newTeacher: Teacher = {
-    id: `teacher-${Date.now()}`,
-    name: sanitizeText(name),
-    photo: typeof photo === 'string' ? photo.trim() : '',
-    subject: sanitizeText(subject),
-    designation: typeof designation === 'string' && designation.trim() ? sanitizeText(designation) : 'Faculty Member',
-    qualification: typeof qualification === 'string' ? sanitizeText(qualification) : '',
-    experience: typeof experience === 'string' ? sanitizeText(experience) : '',
-    age: age !== undefined && age !== null ? sanitizeText(String(age)) : '',
-    address: typeof address === 'string' ? sanitizeText(address) : '',
-    biography: typeof biography === 'string' ? sanitizeText(biography) : '',
-    status: status === 'disabled' ? 'disabled' : 'active'
-  };
+    list.unshift(newTeacher);
+    const saved = await writeCollection('faculty.json', list);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to save faculty member.' });
+    }
 
-  faculty.unshift(newTeacher);
-  const saved = writeJsonFile('faculty.json', faculty);
+    return res.status(201).json({ success: true, message: 'Faculty member added successfully.', data: newTeacher });
+  })
+);
 
-  if (!saved) {
-    return res.status(500).json({ success: false, message: 'Failed to save faculty member.' });
-  }
+router.put(
+  '/faculty/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    const faculty = await readCollection<Teacher[]>('faculty.json', DEFAULT_FACULTY);
+    const list = Array.isArray(faculty) ? faculty : [];
+    const index = list.findIndex((t) => String(t.id).trim() === targetId);
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: 'Faculty member not found.' });
+    }
 
-  return res.json({ success: true, message: 'Faculty member added successfully.', data: newTeacher });
-});
+    const validated = validateTeacherInput(req.body, list[index]);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
 
-// PUT /api/admin/faculty/:id
-router.put('/faculty/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const faculty = readJsonFile<Teacher[]>('faculty.json', []);
-  const index = faculty.findIndex(t => t.id === id);
+    list[index] = { id: list[index].id, ...validated.value, photo: '' };
+    const saved = await writeCollection('faculty.json', list);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to update faculty member.' });
+    }
 
-  if (index === -1) {
-    return res.status(404).json({ success: false, message: 'Faculty member not found.' });
-  }
+    return res.json({ success: true, message: 'Faculty member updated successfully.', data: list[index] });
+  })
+);
 
-  const current = faculty[index];
-  const body = req.body ?? {};
-  const updatedTeacher: Teacher = {
-    ...current,
-    name: typeof body.name === 'string' ? sanitizeText(body.name) : current.name,
-    photo: typeof body.photo === 'string' ? body.photo.trim() : current.photo,
-    subject: typeof body.subject === 'string' ? sanitizeText(body.subject) : current.subject,
-    designation: typeof body.designation === 'string' ? sanitizeText(body.designation) : current.designation,
-    qualification: typeof body.qualification === 'string' ? sanitizeText(body.qualification) : current.qualification,
-    experience: typeof body.experience === 'string' ? sanitizeText(body.experience) : current.experience,
-    age: body.age !== undefined ? sanitizeText(String(body.age)) : current.age,
-    address: typeof body.address === 'string' ? sanitizeText(body.address) : current.address,
-    biography: typeof body.biography === 'string' ? sanitizeText(body.biography) : current.biography,
-    status: body.status === 'disabled' ? 'disabled' : 'active'
-  };
+router.delete(
+  '/faculty/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    const faculty = await readCollection<Teacher[]>('faculty.json', DEFAULT_FACULTY);
+    const list = Array.isArray(faculty) ? faculty : [];
+    const filtered = list.filter((t) => String(t.id).trim() !== targetId);
 
-  faculty[index] = updatedTeacher;
-  const saved = writeJsonFile('faculty.json', faculty);
+    if (filtered.length === list.length) {
+      return res.status(404).json({ success: false, message: 'Faculty member not found.' });
+    }
 
-  if (!saved) {
-    return res.status(500).json({ success: false, message: 'Failed to update faculty member.' });
-  }
+    const saved = await writeCollection('faculty.json', filtered);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to delete faculty member.' });
+    }
 
-  return res.json({ success: true, message: 'Faculty member updated successfully.', data: updatedTeacher });
-});
-
-// DELETE /api/admin/faculty/:id
-router.delete('/faculty/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const targetId = String(id).trim();
-  const faculty = readJsonFile<Teacher[]>('faculty.json', []);
-  const filtered = faculty.filter(t => String(t.id).trim() !== targetId);
-
-  if (filtered.length === faculty.length) {
-    return res.status(404).json({ success: false, message: 'Faculty member not found.' });
-  }
-
-  const saved = writeJsonFile('faculty.json', filtered);
-  if (!saved) {
-    return res.status(500).json({ success: false, message: 'Failed to delete faculty member.' });
-  }
-
-  return res.json({ success: true, message: 'Faculty member deleted successfully.' });
-});
-
+    return res.json({ success: true, message: 'Faculty member deleted successfully.' });
+  })
+);
 
 /* ==========================================================================
    PROGRAMS MANAGEMENT
    ========================================================================== */
 
-// GET /api/admin/programs
-router.get('/programs', (_req: AuthenticatedRequest, res: Response) => {
-  const programs = readJsonFile<Program[]>('programs.json', []);
-  return res.json({ success: true, data: programs });
+router.get(
+  '/programs',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const programs = await readCollection<Program[]>('programs.json', DEFAULT_PROGRAMS);
+    return res.json({ success: true, data: Array.isArray(programs) ? programs : [] });
+  })
+);
+
+router.post(
+  '/programs',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const validated = validateProgramInput(req.body);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
+
+    const programs = await readCollection<Program[]>('programs.json', DEFAULT_PROGRAMS);
+    const list = Array.isArray(programs) ? programs : [];
+    const newProg: Program = { id: makeId('prog'), ...validated.value };
+
+    list.push(newProg);
+    const saved = await writeCollection('programs.json', list);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to save program.' });
+    }
+
+    return res.status(201).json({ success: true, message: 'Program added successfully.', data: newProg });
+  })
+);
+
+router.put(
+  '/programs/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    const programs = await readCollection<Program[]>('programs.json', DEFAULT_PROGRAMS);
+    const list = Array.isArray(programs) ? programs : [];
+    const index = list.findIndex((p) => String(p.id).trim() === targetId);
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: 'Program not found.' });
+    }
+
+    const validated = validateProgramInput(req.body, list[index]);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
+
+    list[index] = { id: list[index].id, ...validated.value };
+    const saved = await writeCollection('programs.json', list);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to update program.' });
+    }
+
+    return res.json({ success: true, message: 'Program updated successfully.', data: list[index] });
+  })
+);
+
+router.delete(
+  '/programs/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    const programs = await readCollection<Program[]>('programs.json', DEFAULT_PROGRAMS);
+    const list = Array.isArray(programs) ? programs : [];
+    const filtered = list.filter((p) => String(p.id).trim() !== targetId);
+
+    if (filtered.length === list.length) {
+      return res.status(404).json({ success: false, message: 'Program not found.' });
+    }
+
+    const saved = await writeCollection('programs.json', filtered);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to delete program.' });
+    }
+
+    return res.json({ success: true, message: 'Program deleted successfully.' });
+  })
+);
+
+/* ==========================================================================
+   NOTIFICATIONS / NOTICES MANAGEMENT
+   ========================================================================== */
+
+const getNotifications = asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+  setNoStore(res);
+  const notifications = await readCollection<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS);
+  return res.json({ success: true, data: Array.isArray(notifications) ? notifications : [] });
 });
 
-// POST /api/admin/programs
-router.post('/programs', (req: AuthenticatedRequest, res: Response) => {
-  const { name, description, eligibility, duration, status, subjects, whoIsItFor } = req.body ?? {};
-
-  if (typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ success: false, message: 'Program name is required.' });
+const createNotification = asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const validated = validateNotificationInput(req.body);
+  if (validated.ok === false) {
+    return res.status(validated.status).json({ success: false, message: validated.message });
   }
 
-  const normalizedSubjects = Array.isArray(subjects)
-    ? subjects.map(s => sanitizeText(s)).filter(Boolean)
-    : typeof subjects === 'string'
-      ? subjects.split(',').map(s => sanitizeText(s)).filter(Boolean)
-      : [];
+  const notifications = await readCollection<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS);
+  const list = Array.isArray(notifications) ? notifications : [];
+  const newNotif: NotificationItem = { id: makeId('notif'), ...validated.value };
 
-  const programs = readJsonFile<Program[]>('programs.json', []);
-  const newProg: Program = {
-    id: `prog-${Date.now()}`,
-    name: sanitizeText(name),
-    description: typeof description === 'string' ? sanitizeText(description) : '',
-    subjects: normalizedSubjects,
-    whoIsItFor: typeof whoIsItFor === 'string' ? sanitizeText(whoIsItFor) : '',
-    eligibility: typeof eligibility === 'string' ? sanitizeText(eligibility) : 'Matriculation (SSC)',
-    duration: typeof duration === 'string' ? sanitizeText(duration) : '2 Years',
-    status: status === 'inactive' ? 'inactive' : 'active'
-  };
+  list.unshift(newNotif);
+  const saved = await writeCollection('notifications.json', list);
+  if (!saved.ok) {
+    return res.status(503).json({ success: false, message: saved.error || 'Failed to save notice.' });
+  }
 
-  programs.push(newProg);
-  writeJsonFile('programs.json', programs);
-
-  return res.json({ success: true, message: 'Program added successfully.', data: newProg });
+  return res.status(201).json({ success: true, message: 'Notice posted successfully.', data: newNotif });
 });
 
-// PUT /api/admin/programs/:id
-router.put('/programs/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const programs = readJsonFile<Program[]>('programs.json', []);
-  const index = programs.findIndex(p => p.id === id);
-
+const updateNotification = asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const targetId = String(req.params.id).trim();
+  const notifications = await readCollection<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS);
+  const list = Array.isArray(notifications) ? notifications : [];
+  const index = list.findIndex((n) => String(n.id).trim() === targetId);
   if (index === -1) {
-    return res.status(404).json({ success: false, message: 'Program not found.' });
+    return res.status(404).json({ success: false, message: 'Notice not found.' });
   }
 
-  const body = req.body ?? {};
-  const normalizedSubjects = Array.isArray(body.subjects)
-    ? body.subjects.map((s: unknown) => sanitizeText(s)).filter(Boolean)
-    : typeof body.subjects === 'string'
-      ? body.subjects.split(',').map((s: string) => sanitizeText(s)).filter(Boolean)
-      : programs[index].subjects;
-
-  programs[index] = {
-    ...programs[index],
-    name: typeof body.name === 'string' ? sanitizeText(body.name) : programs[index].name,
-    description: typeof body.description === 'string' ? sanitizeText(body.description) : programs[index].description,
-    subjects: normalizedSubjects,
-    whoIsItFor: typeof body.whoIsItFor === 'string' ? sanitizeText(body.whoIsItFor) : programs[index].whoIsItFor,
-    eligibility: typeof body.eligibility === 'string' ? sanitizeText(body.eligibility) : programs[index].eligibility,
-    duration: typeof body.duration === 'string' ? sanitizeText(body.duration) : programs[index].duration,
-    status: body.status === 'inactive' ? 'inactive' : 'active'
-  };
-
-  writeJsonFile('programs.json', programs);
-  return res.json({ success: true, message: 'Program updated successfully.', data: programs[index] });
-});
-
-// DELETE /api/admin/programs/:id
-router.delete('/programs/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const targetId = String(id).trim();
-  const programs = readJsonFile<Program[]>('programs.json', []);
-  const filtered = programs.filter(p => String(p.id).trim() !== targetId);
-
-  if (filtered.length === programs.length) {
-    return res.status(404).json({ success: false, message: 'Program not found.' });
+  const validated = validateNotificationInput(req.body, list[index]);
+  if (validated.ok === false) {
+    return res.status(validated.status).json({ success: false, message: validated.message });
   }
 
-  const saved = writeJsonFile('programs.json', filtered);
-  if (!saved) {
-    return res.status(500).json({ success: false, message: 'Failed to delete program.' });
+  list[index] = { id: list[index].id, ...validated.value };
+  const saved = await writeCollection('notifications.json', list);
+  if (!saved.ok) {
+    return res.status(503).json({ success: false, message: saved.error || 'Failed to update notice.' });
   }
 
-  return res.json({ success: true, message: 'Program deleted successfully.' });
+  return res.json({ success: true, message: 'Notice updated successfully.', data: list[index] });
 });
 
+const deleteNotification = asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const targetId = String(req.params.id).trim();
+  const notifications = await readCollection<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS);
+  const list = Array.isArray(notifications) ? notifications : [];
+  const filtered = list.filter((n) => String(n.id).trim() !== targetId);
 
-/* ==========================================================================
-   ADMISSIONS MANAGEMENT
-   ========================================================================== */
-
-// GET /api/admin/admissions
-router.get('/admissions', (_req: AuthenticatedRequest, res: Response) => {
-  const admissions = readJsonFile<AdmissionInfo>('admissions.json', {
-    status: 'open',
-    announcement: '',
-    availablePrograms: [],
-    instructions: '',
-    requiredDocuments: [],
-    importantDates: [],
-    eligibilityInfo: '',
-    contactPhone: '',
-    contactEmail: ''
-  });
-  return res.json({ success: true, data: admissions });
-});
-
-// PUT /api/admin/admissions
-router.put('/admissions', (req: AuthenticatedRequest, res: Response) => {
-  const updatedData: AdmissionInfo = {
-    status: req.body.status === 'closed' ? 'closed' : 'open',
-    announcement: req.body.announcement !== undefined ? req.body.announcement : '',
-    availablePrograms: Array.isArray(req.body.availablePrograms) ? req.body.availablePrograms : [],
-    instructions: req.body.instructions !== undefined ? req.body.instructions : '',
-    requiredDocuments: Array.isArray(req.body.requiredDocuments) ? req.body.requiredDocuments : [],
-    importantDates: Array.isArray(req.body.importantDates) ? req.body.importantDates : [],
-    eligibilityInfo: req.body.eligibilityInfo !== undefined ? req.body.eligibilityInfo : '',
-    contactPhone: req.body.contactPhone !== undefined ? req.body.contactPhone : '',
-    contactEmail: req.body.contactEmail !== undefined ? req.body.contactEmail : ''
-  };
-
-  writeJsonFile('admissions.json', updatedData);
-  return res.json({ success: true, message: 'داخلہ معلوماتی سیکشن اپڈیٹ ہو گیا۔ (Admissions info updated)', data: updatedData });
-});
-
-
-/* ==========================================================================
-   ABOUT COLLEGE MANAGEMENT
-   ========================================================================== */
-
-// GET /api/admin/about
-router.get('/about', (_req: AuthenticatedRequest, res: Response) => {
-  const about = readJsonFile<AboutInfo>('about.json', {
-    collegeName: 'Jamal College of Sciences, Mayar',
-    introduction: '',
-    mission: '',
-    vision: '',
-    history: '',
-    educationalEnvironment: '',
-    teachingPhilosophy: ''
-  });
-  return res.json({ success: true, data: about });
-});
-
-// PUT /api/admin/about
-router.put('/about', (req: AuthenticatedRequest, res: Response) => {
-  const updatedAbout: AboutInfo = {
-    collegeName: req.body.collegeName || 'Jamal College of Sciences, Mayar',
-    introduction: req.body.introduction || '',
-    mission: req.body.mission || '',
-    vision: req.body.vision || '',
-    history: req.body.history || '',
-    educationalEnvironment: req.body.educationalEnvironment || '',
-    teachingPhilosophy: req.body.teachingPhilosophy || ''
-  };
-
-  writeJsonFile('about.json', updatedAbout);
-  return res.json({ success: true, message: 'کالج کی معلومات کامیابی سے اپڈیٹ کر دی گئیں۔ (About page updated)', data: updatedAbout });
-});
-
-
-/* ==========================================================================
-   CONTACT MANAGEMENT
-   ========================================================================== */
-
-// GET /api/admin/contact
-router.get('/contact', (_req: AuthenticatedRequest, res: Response) => {
-  const contact = readJsonFile('contact.json', {});
-  return res.json({ success: true, data: contact });
-});
-
-// Helper function to sanitize text input
-function sanitizeText(str: any): string {
-  if (typeof str !== 'string') return '';
-  return str.replace(/<[^>]*>?/gm, '').trim();
-}
-
-// Helper function to validate safe HTTP/HTTPS URL
-function isValidUrl(urlStr: string): boolean {
-  if (!urlStr) return true; // empty is allowed
-  try {
-    const parsed = new URL(urlStr);
-    return ['http:', 'https:'].includes(parsed.protocol);
-  } catch {
-    return false;
-  }
-}
-
-// Helper function to normalize & sanitize phone/WhatsApp numbers (allow digits and +)
-function sanitizePhoneNumber(num: any): string {
-  if (typeof num !== 'string') return '';
-  // strip HTML/JS tags, script words and dangerous protocols
-  const clean = num.replace(/javascript:|data:|vbscript:/gi, '').replace(/[^\d+]/g, '');
-  return clean;
-}
-
-// PUT /api/admin/contact
-router.put('/contact', (req: AuthenticatedRequest, res: Response) => {
-  const existingContact = readJsonFile('contact.json', {}) as Record<string, any>;
-
-  const body = req.body || {};
-
-  // Validate URLs if provided
-  const fbUrl = sanitizeText(body.socialMedia?.facebook?.url ?? existingContact.socialMedia?.facebook?.url ?? '');
-  const igUrl = sanitizeText(body.socialMedia?.instagram?.url ?? existingContact.socialMedia?.instagram?.url ?? '');
-  const ytUrl = sanitizeText(body.socialMedia?.youtube?.url ?? existingContact.socialMedia?.youtube?.url ?? '');
-  const liUrl = sanitizeText(body.socialMedia?.linkedin?.url ?? existingContact.socialMedia?.linkedin?.url ?? '');
-  const mapUrl = sanitizeText(body.map?.googleMapsUrl ?? existingContact.map?.googleMapsUrl ?? '');
-
-  if (!isValidUrl(fbUrl) || !isValidUrl(igUrl) || !isValidUrl(ytUrl) || !isValidUrl(liUrl) || !isValidUrl(mapUrl)) {
-    return res.status(400).json({
-      success: false,
-      message: 'Invalid URL detected. Social media and map URLs must be valid HTTP/HTTPS links.'
-    });
+  if (filtered.length === list.length) {
+    return res.status(404).json({ success: false, message: 'Notice not found.' });
   }
 
-  // Safe merge without losing unedited properties
-  const updatedContact = {
-    ...existingContact,
-    collegeName: sanitizeText(body.collegeName ?? existingContact.collegeName ?? 'Jamal College of Science, Mayar'),
-    
-    email: {
-      enabled: Boolean(body.email?.enabled ?? existingContact.email?.enabled ?? true),
-      address: sanitizeText(body.email?.address ?? existingContact.email?.address ?? ''),
-      displayText: sanitizeText(body.email?.displayText ?? existingContact.email?.displayText ?? ''),
-      defaultSubject: sanitizeText(body.email?.defaultSubject ?? existingContact.email?.defaultSubject ?? ''),
-      defaultMessage: sanitizeText(body.email?.defaultMessage ?? existingContact.email?.defaultMessage ?? '')
-    },
-
-    phone: {
-      enabled: Boolean(body.phone?.enabled ?? existingContact.phone?.enabled ?? true),
-      number: sanitizePhoneNumber(body.phone?.number ?? existingContact.phone?.number ?? ''),
-      displayText: sanitizeText(body.phone?.displayText ?? existingContact.phone?.displayText ?? '')
-    },
-
-    whatsapp: {
-      enabled: Boolean(body.whatsapp?.enabled ?? existingContact.whatsapp?.enabled ?? true),
-      number: sanitizePhoneNumber(body.whatsapp?.number ?? existingContact.whatsapp?.number ?? ''),
-      displayNumber: sanitizeText(body.whatsapp?.displayNumber ?? existingContact.whatsapp?.displayNumber ?? ''),
-      message: sanitizeText(body.whatsapp?.message ?? existingContact.whatsapp?.message ?? '')
-    },
-
-    floatingWhatsapp: {
-      enabled: Boolean(body.floatingWhatsapp?.enabled ?? existingContact.floatingWhatsapp?.enabled ?? true),
-      buttonText: sanitizeText(body.floatingWhatsapp?.buttonText ?? existingContact.floatingWhatsapp?.buttonText ?? 'Contact on WhatsApp'),
-      number: sanitizePhoneNumber(body.floatingWhatsapp?.number ?? existingContact.floatingWhatsapp?.number ?? body.whatsapp?.number ?? ''),
-      message: sanitizeText(body.floatingWhatsapp?.message ?? existingContact.floatingWhatsapp?.message ?? ''),
-      position: sanitizeText(body.floatingWhatsapp?.position ?? existingContact.floatingWhatsapp?.position ?? 'bottom-right')
-    },
-
-    address: {
-      enabled: Boolean(body.address?.enabled ?? existingContact.address?.enabled ?? true),
-      text: sanitizeText(body.address?.text ?? (typeof body.address === 'string' ? body.address : existingContact.address?.text) ?? '')
-    },
-
-    map: {
-      enabled: Boolean(body.map?.enabled ?? existingContact.map?.enabled ?? false),
-      latitude: sanitizeText(body.map?.latitude ?? existingContact.map?.latitude ?? ''),
-      longitude: sanitizeText(body.map?.longitude ?? existingContact.map?.longitude ?? ''),
-      googleMapsUrl: mapUrl
-    },
-
-    socialMedia: {
-      facebook: {
-        enabled: Boolean(body.socialMedia?.facebook?.enabled ?? existingContact.socialMedia?.facebook?.enabled ?? true),
-        url: fbUrl
-      },
-      instagram: {
-        enabled: Boolean(body.socialMedia?.instagram?.enabled ?? existingContact.socialMedia?.instagram?.enabled ?? true),
-        url: igUrl
-      },
-      youtube: {
-        enabled: Boolean(body.socialMedia?.youtube?.enabled ?? existingContact.socialMedia?.youtube?.enabled ?? false),
-        url: ytUrl
-      },
-      linkedin: {
-        enabled: Boolean(body.socialMedia?.linkedin?.enabled ?? existingContact.socialMedia?.linkedin?.enabled ?? false),
-        url: liUrl
-      }
-    },
-
-    officeHours: sanitizeText(body.officeHours ?? existingContact.officeHours ?? ''),
-    admissionContact: sanitizeText(body.admissionContact ?? existingContact.admissionContact ?? '')
-  };
-
-  writeJsonFile('contact.json', updatedContact);
-  return res.json({
-    success: true,
-    message: 'Contact details updated successfully.',
-    data: updatedContact
-  });
-});
-
-
-/* ==========================================================================
-   NOTIFICATIONS MANAGEMENT
-   ========================================================================== */
-
-// GET /api/admin/notifications
-router.get('/notifications', (_req: AuthenticatedRequest, res: Response) => {
-  const notifications = readJsonFile<NotificationItem[]>('notifications.json', []);
-  return res.json({ success: true, data: notifications });
-});
-
-// POST /api/admin/notifications
-router.post('/notifications', (req: AuthenticatedRequest, res: Response) => {
-  const { title, message, priority, status, showAsPopup } = req.body;
-
-  if (!title || !message) {
-    return res.status(400).json({ success: false, message: 'عنوان اور پیغام ضروری ہیں۔ (Title and message are required)' });
+  const saved = await writeCollection('notifications.json', filtered);
+  if (!saved.ok) {
+    return res.status(503).json({ success: false, message: saved.error || 'Failed to delete notice.' });
   }
 
-  const notifications = readJsonFile<NotificationItem[]>('notifications.json', []);
-  const newNotif: NotificationItem = {
-    id: `notif-${Date.now()}`,
-    title: title.trim(),
-    message: message.trim(),
-    status: status === 'expired' ? 'expired' : 'active',
-    date: new Date().toISOString().split('T')[0],
-    priority: priority || 'medium',
-    showAsPopup: Boolean(showAsPopup)
-  };
-
-  notifications.unshift(newNotif);
-  writeJsonFile('notifications.json', notifications);
-
-  return res.json({ success: true, message: 'نیا نوٹیفکیشن جاری کر دیا گیا! (Notification posted)', data: newNotif });
+  return res.json({ success: true, message: 'Notice deleted successfully.' });
 });
 
-// PUT /api/admin/notifications/:id
-router.put('/notifications/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const notifications = readJsonFile<NotificationItem[]>('notifications.json', []);
-  const index = notifications.findIndex(n => n.id === id);
+router.get('/notifications', getNotifications);
+router.post('/notifications', createNotification);
+router.put('/notifications/:id', updateNotification);
+router.delete('/notifications/:id', deleteNotification);
 
-  if (index === -1) {
-    return res.status(404).json({ success: false, message: 'نوٹیفکیشن نہیں ملا!' });
-  }
-
-  notifications[index] = {
-    ...notifications[index],
-    title: req.body.title !== undefined ? req.body.title.trim() : notifications[index].title,
-    message: req.body.message !== undefined ? req.body.message.trim() : notifications[index].message,
-    status: req.body.status === 'expired' ? 'expired' : 'active',
-    priority: req.body.priority || notifications[index].priority,
-    showAsPopup: req.body.showAsPopup !== undefined ? Boolean(req.body.showAsPopup) : notifications[index].showAsPopup
-  };
-
-  writeJsonFile('notifications.json', notifications);
-  return res.json({ success: true, message: 'نوٹیفکیشن اپڈیٹ ہو گیا۔', data: notifications[index] });
-});
-
-// DELETE /api/admin/notifications/:id
-router.delete('/notifications/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const targetId = String(id).trim();
-  const notifications = readJsonFile<NotificationItem[]>('notifications.json', []);
-  const filtered = notifications.filter(n => String(n.id).trim() !== targetId);
-
-  if (filtered.length === notifications.length) {
-    return res.status(404).json({ success: false, message: 'نوٹیفکیشن نہیں ملا! (Notification not found)' });
-  }
-
-  const saved = writeJsonFile('notifications.json', filtered);
-  if (!saved) {
-    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
-  }
-
-  return res.json({ success: true, message: 'نوٹیفکیشن حذف کر دیا گیا۔ (Notification deleted)' });
-});
-
+router.get('/notices', getNotifications);
+router.post('/notices', createNotification);
+router.put('/notices/:id', updateNotification);
+router.delete('/notices/:id', deleteNotification);
 
 /* ==========================================================================
    GALLERY MANAGEMENT
    ========================================================================== */
 
-// GET /api/admin/gallery
-router.get('/gallery', (_req: AuthenticatedRequest, res: Response) => {
-  const gallery = readJsonFile<GalleryItem[]>('gallery.json', []);
-  return res.json({ success: true, data: gallery });
-});
+router.get(
+  '/gallery',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
+    return res.json({ success: true, data: Array.isArray(gallery) ? gallery : [] });
+  })
+);
 
-// POST /api/admin/gallery
-router.post('/gallery', (req: AuthenticatedRequest, res: Response) => {
-  const { title, description, imageUrl, category, status } = req.body;
+router.post(
+  '/gallery',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const validated = validateGalleryInput(req.body);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
 
-  if (!title || !imageUrl) {
-    return res.status(400).json({ success: false, message: 'تصویر کا عنوان اور تصویر کا لنک/ڈیٹا ضروری ہے۔' });
-  }
+    const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
+    const list = Array.isArray(gallery) ? gallery : [];
+    const newItem: GalleryItem = { id: makeId('gal'), ...validated.value };
 
-  const gallery = readJsonFile<GalleryItem[]>('gallery.json', []);
-  const newItem: GalleryItem = {
-    id: `gal-${Date.now()}`,
-    title: title.trim(),
-    description: description ? description.trim() : '',
-    imageUrl,
-    category: category ? category.trim() : 'Events',
-    status: status === 'hidden' ? 'hidden' : 'active',
-    date: new Date().toISOString().split('T')[0]
-  };
+    list.unshift(newItem);
+    const saved = await writeCollection('gallery.json', list);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to save gallery item.' });
+    }
 
-  gallery.unshift(newItem);
-  writeJsonFile('gallery.json', gallery);
+    return res.status(201).json({ success: true, message: 'Gallery item added successfully.', data: newItem });
+  })
+);
 
-  return res.json({ success: true, message: 'گیلری میں تصویر شامل کر دی گئی۔', data: newItem });
-});
+router.put(
+  '/gallery/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
+    const list = Array.isArray(gallery) ? gallery : [];
+    const index = list.findIndex((g) => String(g.id).trim() === targetId);
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: 'Gallery item not found.' });
+    }
 
-// PUT /api/admin/gallery/:id
-router.put('/gallery/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const gallery = readJsonFile<GalleryItem[]>('gallery.json', []);
-  const index = gallery.findIndex(g => g.id === id);
+    const validated = validateGalleryInput(req.body, list[index]);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
 
-  if (index === -1) {
-    return res.status(404).json({ success: false, message: 'گیلری کا ائٹم نہیں ملا!' });
-  }
+    list[index] = { id: list[index].id, ...validated.value };
+    const saved = await writeCollection('gallery.json', list);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to update gallery item.' });
+    }
 
-  gallery[index] = {
-    ...gallery[index],
-    title: req.body.title !== undefined ? req.body.title.trim() : gallery[index].title,
-    description: req.body.description !== undefined ? req.body.description.trim() : gallery[index].description,
-    imageUrl: req.body.imageUrl !== undefined ? req.body.imageUrl : gallery[index].imageUrl,
-    category: req.body.category !== undefined ? req.body.category.trim() : gallery[index].category,
-    status: req.body.status === 'hidden' ? 'hidden' : 'active'
-  };
+    return res.json({ success: true, message: 'Gallery item updated successfully.', data: list[index] });
+  })
+);
 
-  writeJsonFile('gallery.json', gallery);
-  return res.json({ success: true, message: 'گیلری ائٹم اپڈیٹ کر دیا گیا۔', data: gallery[index] });
-});
+router.delete(
+  '/gallery/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
+    const list = Array.isArray(gallery) ? gallery : [];
+    const filtered = list.filter((g) => String(g.id).trim() !== targetId);
 
-// DELETE /api/admin/gallery/:id
-router.delete('/gallery/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const targetId = String(id).trim();
-  const gallery = readJsonFile<GalleryItem[]>('gallery.json', []);
-  const filtered = gallery.filter(g => String(g.id).trim() !== targetId);
+    if (filtered.length === list.length) {
+      return res.status(404).json({ success: false, message: 'Gallery item not found.' });
+    }
 
-  if (filtered.length === gallery.length) {
-    return res.status(404).json({ success: false, message: 'گیلری کا ائٹم نہیں ملا! (Gallery item not found)' });
-  }
+    const saved = await writeCollection('gallery.json', filtered);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to delete gallery item.' });
+    }
 
-  const saved = writeJsonFile('gallery.json', filtered);
-  if (!saved) {
-    return res.status(500).json({ success: false, message: 'ڈیٹا ڈیلیٹ کرنے میں ناکامی! (Failed to save deletion)' });
-  }
-
-  return res.json({ success: true, message: 'گیلری سے ائٹم حذف ہو گیا۔ (Gallery item deleted)' });
-});
-
+    return res.json({ success: true, message: 'Gallery item deleted successfully.' });
+  })
+);
 
 /* ==========================================================================
-   SETTINGS MANAGEMENT
+   ADMISSIONS MANAGEMENT
    ========================================================================== */
 
-// GET /api/admin/settings
-router.get('/settings', (_req: AuthenticatedRequest, res: Response) => {
-  const settings = readJsonFile<CollegeSettings>('settings.json', {
-    collegeName: 'Jamal College of Sciences, Mayar',
-    logoUrl: '/logo.svg',
-    websiteTitle: 'Jamal College of Sciences, Mayar',
-    description: '',
-    popupEnabled: true,
-    popupDelay: 3000,
-    popupMessage: '',
-    theme: 'blue-gold'
-  });
-  return res.json({ success: true, data: settings });
-});
+router.get(
+  '/admissions',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const admissions = await readCollection<AdmissionInfo>('admissions.json', DEFAULT_ADMISSIONS);
+    return res.json({ success: true, data: admissions || DEFAULT_ADMISSIONS });
+  })
+);
 
-// PUT /api/admin/settings
-router.put('/settings', (req: AuthenticatedRequest, res: Response) => {
-  const current = readJsonFile<CollegeSettings>('settings.json', {
-    collegeName: 'Jamal College of Sciences, Mayar',
-    logoUrl: '/logo.svg',
-    websiteTitle: 'Jamal College of Sciences, Mayar',
-    description: '',
-    popupEnabled: true,
-    popupDelay: 3000,
-    popupMessage: '',
-    theme: 'blue-gold'
-  });
+router.put(
+  '/admissions',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const current = await readCollection<AdmissionInfo>('admissions.json', DEFAULT_ADMISSIONS);
+    const validated = validateAdmissionsInput(req.body, current || DEFAULT_ADMISSIONS);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
 
-  const updatedSettings: CollegeSettings = {
-    ...current,
-    collegeName: req.body.collegeName || current.collegeName,
-    logoUrl: req.body.logoUrl || current.logoUrl,
-    websiteTitle: req.body.websiteTitle || current.websiteTitle,
-    description: req.body.description !== undefined ? req.body.description : current.description,
-    popupEnabled: req.body.popupEnabled !== undefined ? Boolean(req.body.popupEnabled) : current.popupEnabled,
-    popupDelay: req.body.popupDelay !== undefined ? Number(req.body.popupDelay) : current.popupDelay,
-    popupMessage: req.body.popupMessage !== undefined ? req.body.popupMessage : current.popupMessage,
-    theme: req.body.theme || current.theme
-  };
+    const saved = await writeCollection('admissions.json', validated.value);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to update admissions info.' });
+    }
 
-  writeJsonFile('settings.json', updatedSettings);
-  return res.json({ success: true, message: 'Settings saved successfully!', data: updatedSettings });
-});
+    return res.json({ success: true, message: 'Admissions info updated successfully.', data: validated.value });
+  })
+);
 
+/* ==========================================================================
+   ABOUT COLLEGE MANAGEMENT
+   ========================================================================== */
+
+router.get(
+  '/about',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const about = await readCollection<AboutInfo>('about.json', DEFAULT_ABOUT);
+    return res.json({ success: true, data: about || DEFAULT_ABOUT });
+  })
+);
+
+router.put(
+  '/about',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const current = await readCollection<AboutInfo>('about.json', DEFAULT_ABOUT);
+    const validated = validateAboutInput(req.body, current || DEFAULT_ABOUT);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
+
+    const saved = await writeCollection('about.json', validated.value);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to update about info.' });
+    }
+
+    return res.json({ success: true, message: 'About information updated successfully.', data: validated.value });
+  })
+);
+
+/* ==========================================================================
+   CONTACT MANAGEMENT
+   ========================================================================== */
+
+router.get(
+  '/contact',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const contact = await readCollection<ContactInfo>('contact.json', DEFAULT_CONTACT);
+    return res.json({ success: true, data: contact || DEFAULT_CONTACT });
+  })
+);
+
+router.put(
+  '/contact',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ success: false, message: 'Invalid contact payload.' });
+    }
+
+    const existing = await readCollection<ContactInfo>('contact.json', DEFAULT_CONTACT);
+    const base = (existing || DEFAULT_CONTACT) as unknown as Record<string, any>;
+    const body = req.body as Record<string, any>;
+
+    const fbUrl = cleanString(body.socialMedia?.facebook?.url ?? base.socialMedia?.facebook?.url ?? '', 300);
+    const igUrl = cleanString(body.socialMedia?.instagram?.url ?? base.socialMedia?.instagram?.url ?? '', 300);
+    const ytUrl = cleanString(body.socialMedia?.youtube?.url ?? base.socialMedia?.youtube?.url ?? '', 300);
+    const liUrl = cleanString(body.socialMedia?.linkedin?.url ?? base.socialMedia?.linkedin?.url ?? '', 300);
+    const mapUrl = cleanString(body.map?.googleMapsUrl ?? base.map?.googleMapsUrl ?? '', 500);
+
+    if (
+      !isValidSafeUrl(fbUrl) ||
+      !isValidSafeUrl(igUrl) ||
+      !isValidSafeUrl(ytUrl) ||
+      !isValidSafeUrl(liUrl) ||
+      !isValidSafeUrl(mapUrl)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Social media and map URLs must be valid HTTP/HTTPS links.'
+      });
+    }
+
+    const updatedContact: ContactInfo = {
+      collegeName: cleanString(body.collegeName ?? base.collegeName ?? DEFAULT_CONTACT.collegeName, 160),
+      email: {
+        enabled: Boolean(body.email?.enabled ?? base.email?.enabled ?? true),
+        address: cleanString(body.email?.address ?? base.email?.address ?? '', 160),
+        displayText: cleanString(body.email?.displayText ?? base.email?.displayText ?? '', 160),
+        defaultSubject: cleanString(body.email?.defaultSubject ?? base.email?.defaultSubject ?? '', 160),
+        defaultMessage: cleanString(body.email?.defaultMessage ?? base.email?.defaultMessage ?? '', 500)
+      },
+      phone: {
+        enabled: Boolean(body.phone?.enabled ?? base.phone?.enabled ?? true),
+        number: sanitizePhoneNumber(body.phone?.number ?? base.phone?.number ?? ''),
+        displayText: cleanString(body.phone?.displayText ?? base.phone?.displayText ?? '', 40)
+      },
+      whatsapp: {
+        enabled: Boolean(body.whatsapp?.enabled ?? base.whatsapp?.enabled ?? true),
+        number: sanitizePhoneNumber(body.whatsapp?.number ?? base.whatsapp?.number ?? ''),
+        displayNumber: cleanString(body.whatsapp?.displayNumber ?? base.whatsapp?.displayNumber ?? '', 40),
+        message: cleanString(body.whatsapp?.message ?? base.whatsapp?.message ?? '', 500)
+      },
+      floatingWhatsapp: {
+        enabled: Boolean(body.floatingWhatsapp?.enabled ?? base.floatingWhatsapp?.enabled ?? true),
+        buttonText: cleanString(
+          body.floatingWhatsapp?.buttonText ?? base.floatingWhatsapp?.buttonText ?? 'Contact on WhatsApp',
+          60
+        ),
+        number: sanitizePhoneNumber(
+          body.floatingWhatsapp?.number ?? base.floatingWhatsapp?.number ?? body.whatsapp?.number ?? ''
+        ),
+        message: cleanString(body.floatingWhatsapp?.message ?? base.floatingWhatsapp?.message ?? '', 500),
+        position: cleanString(body.floatingWhatsapp?.position ?? base.floatingWhatsapp?.position ?? 'bottom-right', 30)
+      },
+      address: {
+        enabled: Boolean(body.address?.enabled ?? base.address?.enabled ?? true),
+        text: cleanString(
+          body.address?.text ?? (typeof body.address === 'string' ? body.address : base.address?.text) ?? '',
+          400
+        )
+      },
+      map: {
+        enabled: Boolean(body.map?.enabled ?? base.map?.enabled ?? false),
+        latitude: cleanString(body.map?.latitude ?? base.map?.latitude ?? '', 30),
+        longitude: cleanString(body.map?.longitude ?? base.map?.longitude ?? '', 30),
+        googleMapsUrl: mapUrl
+      },
+      socialMedia: {
+        facebook: { enabled: Boolean(body.socialMedia?.facebook?.enabled ?? base.socialMedia?.facebook?.enabled ?? true), url: fbUrl },
+        instagram: { enabled: Boolean(body.socialMedia?.instagram?.enabled ?? base.socialMedia?.instagram?.enabled ?? true), url: igUrl },
+        youtube: { enabled: Boolean(body.socialMedia?.youtube?.enabled ?? base.socialMedia?.youtube?.enabled ?? false), url: ytUrl },
+        linkedin: { enabled: Boolean(body.socialMedia?.linkedin?.enabled ?? base.socialMedia?.linkedin?.enabled ?? false), url: liUrl }
+      },
+      officeHours: cleanString(body.officeHours ?? base.officeHours ?? '', 200),
+      admissionContact: cleanString(body.admissionContact ?? base.admissionContact ?? '', 120)
+    };
+
+    const saved = await writeCollection('contact.json', updatedContact);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to update contact details.' });
+    }
+
+    return res.json({ success: true, message: 'Contact details updated successfully.', data: updatedContact });
+  })
+);
+
+/* ==========================================================================
+   SETTINGS MANAGEMENT (college info + popup + stats note)
+   ========================================================================== */
+
+router.get(
+  '/settings',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const settings = await readCollection<CollegeSettings>('settings.json', DEFAULT_SETTINGS);
+    return res.json({ success: true, data: settings || DEFAULT_SETTINGS });
+  })
+);
+
+router.put(
+  '/settings',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const current = await readCollection<CollegeSettings>('settings.json', DEFAULT_SETTINGS);
+    const validated = validateSettingsInput(req.body, current || DEFAULT_SETTINGS);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
+
+    const saved = await writeCollection('settings.json', validated.value);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to save settings.' });
+    }
+
+    return res.json({ success: true, message: 'Settings saved successfully!', data: validated.value });
+  })
+);
 
 /* ==========================================================================
    CAROUSEL MANAGEMENT
    ========================================================================== */
 
-// GET /api/admin/carousel
-router.get('/carousel', (_req: AuthenticatedRequest, res: Response) => {
-  const slides = readJsonFile<CarouselSlide[]>('carousel.json', []);
-  return res.json({ success: true, data: slides });
-});
+router.get(
+  '/carousel',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
+    return res.json({ success: true, data: Array.isArray(slides) ? slides : [] });
+  })
+);
 
-// POST /api/admin/carousel
-router.post('/carousel', (req: AuthenticatedRequest, res: Response) => {
-  const { title, subtitle, imageUrl, badge, status } = req.body;
+router.post(
+  '/carousel',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
+    const list = Array.isArray(slides) ? slides : [];
+    const validated = validateCarouselInput(req.body, undefined, list.length + 1);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
 
-  if (!title || !imageUrl) {
-    return res.status(400).json({ success: false, message: 'Slide title and image URL are required.' });
-  }
+    const newSlide: CarouselSlide = { id: makeId('slide'), ...validated.value };
+    list.unshift(newSlide);
+    const saved = await writeCollection('carousel.json', list);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to add slide.' });
+    }
 
-  const slides = readJsonFile<CarouselSlide[]>('carousel.json', []);
-  const newSlide: CarouselSlide = {
-    id: `slide-${Date.now()}`,
-    title: title.trim(),
-    subtitle: subtitle ? subtitle.trim() : '',
-    imageUrl,
-    badge: badge ? badge.trim() : 'Jamal College',
-    status: status === 'hidden' ? 'hidden' : 'active',
-    order: slides.length + 1
-  };
+    return res.status(201).json({ success: true, message: 'Carousel slide added successfully!', data: newSlide });
+  })
+);
 
-  slides.unshift(newSlide);
-  writeJsonFile('carousel.json', slides);
+router.put(
+  '/carousel/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
+    const list = Array.isArray(slides) ? slides : [];
+    const index = list.findIndex((s) => String(s.id).trim() === targetId);
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: 'Slide not found.' });
+    }
 
-  return res.json({ success: true, message: 'Carousel slide added successfully!', data: newSlide });
-});
+    const validated = validateCarouselInput(req.body, list[index], list[index].order);
+    if (validated.ok === false) {
+      return res.status(validated.status).json({ success: false, message: validated.message });
+    }
 
-// PUT /api/admin/carousel/:id
-router.put('/carousel/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const slides = readJsonFile<CarouselSlide[]>('carousel.json', []);
-  const index = slides.findIndex(s => s.id === id);
+    list[index] = { id: list[index].id, ...validated.value };
+    const saved = await writeCollection('carousel.json', list);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to update slide.' });
+    }
 
-  if (index === -1) {
-    return res.status(404).json({ success: false, message: 'Slide not found!' });
-  }
+    return res.json({ success: true, message: 'Slide updated successfully!', data: list[index] });
+  })
+);
 
-  slides[index] = {
-    ...slides[index],
-    title: req.body.title !== undefined ? req.body.title.trim() : slides[index].title,
-    subtitle: req.body.subtitle !== undefined ? req.body.subtitle.trim() : slides[index].subtitle,
-    imageUrl: req.body.imageUrl !== undefined ? req.body.imageUrl : slides[index].imageUrl,
-    badge: req.body.badge !== undefined ? req.body.badge.trim() : slides[index].badge,
-    status: req.body.status === 'hidden' ? 'hidden' : 'active',
-    order: req.body.order !== undefined ? Number(req.body.order) : slides[index].order
-  };
+router.delete(
+  '/carousel/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
+    const list = Array.isArray(slides) ? slides : [];
+    const filtered = list.filter((s) => String(s.id).trim() !== targetId);
 
-  writeJsonFile('carousel.json', slides);
-  return res.json({ success: true, message: 'Slide updated successfully!', data: slides[index] });
-});
+    if (filtered.length === list.length) {
+      return res.status(404).json({ success: false, message: 'Slide not found.' });
+    }
 
-// DELETE /api/admin/carousel/:id
-router.delete('/carousel/:id', (req: AuthenticatedRequest, res: Response) => {
-  const { id } = req.params;
-  const targetId = String(id).trim();
-  const slides = readJsonFile<CarouselSlide[]>('carousel.json', []);
-  const filtered = slides.filter(s => String(s.id).trim() !== targetId);
+    const saved = await writeCollection('carousel.json', filtered);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to delete slide.' });
+    }
 
-  if (filtered.length === slides.length) {
-    return res.status(404).json({ success: false, message: 'Slide not found.' });
-  }
-
-  const saved = writeJsonFile('carousel.json', filtered);
-  if (!saved) {
-    return res.status(500).json({ success: false, message: 'Failed to delete slide.' });
-  }
-
-  return res.json({ success: true, message: 'Slide deleted successfully.' });
-});
+    return res.json({ success: true, message: 'Slide deleted successfully.' });
+  })
+);
 
 /* ==========================================================================
-   INQUIRIES MANAGEMENT
+   ADMISSIONS INQUIRIES & CONTACT MESSAGES MANAGEMENT
    ========================================================================== */
 
-// GET /api/admin/inquiries
-router.get('/inquiries', (_req: AuthenticatedRequest, res: Response) => {
-  const inquiries = readJsonFile<Array<Record<string, string>>>('inquiries.json', []);
-  return res.json({ success: true, data: inquiries });
-});
+function sortByNewest(items: InquiryItem[]): InquiryItem[] {
+  return [...items].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
 
-// DELETE /api/admin/inquiries/:id
-router.delete('/inquiries/:id', (req: AuthenticatedRequest, res: Response) => {
-  const targetId = String(req.params.id).trim();
-  const inquiries = readJsonFile<Array<Record<string, string>>>('inquiries.json', []);
-  const filtered = inquiries.filter(item => String(item.id).trim() !== targetId);
+async function listCollectionByFile(filename: string): Promise<InquiryItem[]> {
+  const data = await readCollection<InquiryItem[]>(filename, []);
+  return sortByNewest(Array.isArray(data) ? data : []);
+}
 
-  if (filtered.length === inquiries.length) {
-    return res.status(404).json({ success: false, message: 'Inquiry not found.' });
+async function updateItemStatus(
+  filename: string,
+  targetId: string,
+  body: unknown
+): Promise<{ found: boolean; status: number; message: string; data?: InquiryItem }> {
+  const validated = validateInquiryStatus(body);
+  if (validated.ok === false) {
+    return { found: true, status: validated.status, message: validated.message };
   }
 
-  writeJsonFile('inquiries.json', filtered);
-  return res.json({ success: true, message: 'Inquiry deleted successfully.' });
+  const items = await listCollectionByFile(filename);
+  const index = items.findIndex((i) => String(i.id).trim() === targetId);
+  if (index === -1) {
+    return { found: false, status: 404, message: 'Submission not found.' };
+  }
+
+  items[index] = {
+    ...items[index],
+    status: validated.value,
+    updatedAt: new Date().toISOString()
+  };
+
+  const saved = await writeCollection(filename, items);
+  if (!saved.ok) {
+    return { found: true, status: 503, message: saved.error || 'Failed to update status.' };
+  }
+  return { found: true, status: 200, message: 'Status updated successfully.', data: items[index] };
+}
+
+async function deleteItemFromFile(
+  filename: string,
+  targetId: string
+): Promise<{ found: boolean; status: number; message: string }> {
+  const items = await listCollectionByFile(filename);
+  const filtered = items.filter((i) => String(i.id).trim() !== targetId);
+  if (filtered.length === items.length) {
+    return { found: false, status: 404, message: 'Submission not found.' };
+  }
+  const saved = await writeCollection(filename, filtered);
+  if (!saved.ok) {
+    return { found: true, status: 503, message: saved.error || 'Failed to delete submission.' };
+  }
+  return { found: true, status: 200, message: 'Submission deleted successfully.' };
+}
+
+// Combined list with optional ?source=admissions|contact filter
+router.get(
+  '/inquiries',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    const sourceFilter = typeof req.query.source === 'string' ? req.query.source : '';
+    if (sourceFilter === 'admissions') {
+      return res.json({ success: true, data: await listCollectionByFile('inquiries.json') });
+    }
+    if (sourceFilter === 'contact') {
+      return res.json({ success: true, data: await listCollectionByFile('contact-messages.json') });
+    }
+    const [adm, msg] = await Promise.all([
+      listCollectionByFile('inquiries.json'),
+      listCollectionByFile('contact-messages.json')
+    ]);
+    return res.json({ success: true, data: sortByNewest([...adm, ...msg]) });
+  })
+);
+
+const handleUpdateAnyInquiry = asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const targetId = String(req.params.id).trim();
+  for (const file of ['inquiries.json', 'contact-messages.json']) {
+    const result = await updateItemStatus(file, targetId, req.body);
+    if (result.found) {
+      return res.status(result.status).json({
+        success: result.status < 400,
+        message: result.message,
+        ...(result.data ? { data: result.data } : {})
+      });
+    }
+  }
+  return res.status(404).json({ success: false, message: 'Submission not found.' });
 });
+
+router.patch('/inquiries/:id', handleUpdateAnyInquiry);
+router.put('/inquiries/:id', handleUpdateAnyInquiry);
+
+router.delete(
+  '/inquiries/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const targetId = String(req.params.id).trim();
+    for (const file of ['inquiries.json', 'contact-messages.json']) {
+      const result = await deleteItemFromFile(file, targetId);
+      if (result.found) {
+        return res.status(result.status).json({ success: result.status < 400, message: result.message });
+      }
+    }
+    return res.status(404).json({ success: false, message: 'Submission not found.' });
+  })
+);
+
+// Dedicated admissions inquiries routes
+router.get(
+  '/admissions-inquiries',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    return res.json({ success: true, data: await listCollectionByFile('inquiries.json') });
+  })
+);
+
+const handleUpdateAdmissionInquiry = asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const result = await updateItemStatus('inquiries.json', String(req.params.id).trim(), req.body);
+  return res.status(result.status).json({
+    success: result.status < 400,
+    message: result.message,
+    ...(result.data ? { data: result.data } : {})
+  });
+});
+
+router.patch('/admissions-inquiries/:id', handleUpdateAdmissionInquiry);
+router.put('/admissions-inquiries/:id', handleUpdateAdmissionInquiry);
+
+router.delete(
+  '/admissions-inquiries/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const result = await deleteItemFromFile('inquiries.json', String(req.params.id).trim());
+    return res.status(result.status).json({ success: result.status < 400, message: result.message });
+  })
+);
+
+// Dedicated contact messages routes
+router.get(
+  '/contact-messages',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    setNoStore(res);
+    return res.json({ success: true, data: await listCollectionByFile('contact-messages.json') });
+  })
+);
+
+const handleUpdateContactMessage = asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+  const result = await updateItemStatus('contact-messages.json', String(req.params.id).trim(), req.body);
+  return res.status(result.status).json({
+    success: result.status < 400,
+    message: result.message,
+    ...(result.data ? { data: result.data } : {})
+  });
+});
+
+router.patch('/contact-messages/:id', handleUpdateContactMessage);
+router.put('/contact-messages/:id', handleUpdateContactMessage);
+
+router.delete(
+  '/contact-messages/:id',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const result = await deleteItemFromFile('contact-messages.json', String(req.params.id).trim());
+    return res.status(result.status).json({ success: result.status < 400, message: result.message });
+  })
+);
 
 export default router;

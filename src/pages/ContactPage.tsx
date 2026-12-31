@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ContactInfo } from '../types';
 import { MapPin, Phone, Mail, Clock, Send, CheckCircle2, MessageSquare, AlertCircle } from 'lucide-react';
 import { WhatsAppButton, EmailButton, PhoneButton, SocialLinks, getTelUrl, getMailtoUrl, getWhatsAppUrl } from '../components/ContactComponents';
-import { submitInquiry } from '../services/api';
+import { submitContactMessage } from '../services/api';
 
 interface ContactPageProps {
   contact: ContactInfo | null;
@@ -15,6 +15,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
+    email: '',
     subject: '',
     message: ''
   });
@@ -24,26 +25,26 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
     setErrorMessage(null);
     setSubmittedMessage(null);
 
-    if (!formData.name.trim() || !formData.phone.trim() || !formData.message.trim()) {
-      setErrorMessage('Please enter your name, phone number, and message.');
+    if (!formData.name.trim() || (!formData.phone.trim() && !formData.email.trim()) || !formData.message.trim()) {
+      setErrorMessage('Please enter your name, phone or email, and message.');
       return;
     }
 
     setSubmitting(true);
-    const res = await submitInquiry({
+    const res = await submitContactMessage({
       name: formData.name,
       phone: formData.phone,
+      email: formData.email,
       subject: formData.subject || 'General Inquiry',
-      message: formData.message,
-      source: 'contact'
+      message: formData.message
     });
     setSubmitting(false);
 
     if (res.success) {
       setSubmittedMessage(
-        res.message || 'Your inquiry has been submitted. Our administration team will review it shortly.'
+        res.message || 'Your message has been received. Our administration team will review it shortly.'
       );
-      setFormData({ name: '', phone: '', subject: '', message: '' });
+      setFormData({ name: '', phone: '', email: '', subject: '', message: '' });
     } else {
       setErrorMessage(res.message || 'Unable to send your message right now. Please try again later.');
     }
@@ -254,6 +255,20 @@ export const ContactPage: React.FC<ContactPageProps> = ({ contact }) => {
                   onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
                   placeholder="+92 3XX XXXXXXX"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="contact-email" className="block text-xs font-bold text-slate-700 mb-1">
+                  Email Address (optional)
+                </label>
+                <input
+                  id="contact-email"
+                  type="email"
+                  value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium"
+                  placeholder="name@example.com"
                 />
               </div>
 

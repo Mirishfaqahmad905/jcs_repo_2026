@@ -2,25 +2,24 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { readJsonFile, writeJsonFile } from '../dataStore.js';
-import { DEFAULT_ADMIN } from '../defaultAdmin.js';
+import { readJsonFile, writeCollection, isServerlessEnv } from '../dataStore.js';
+import {
+  DEFAULT_ADMIN,
+  getEffectiveAdminUsername,
+  getEffectiveJwtSecret,
+  verifyAdminPassword,
+  isEnvPasswordActive
+} from '../defaultAdmin.js';
 import type { AdminConfig } from '../defaultAdmin.js';
 import { requireAdminAuth } from '../middleware/auth.middleware.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 
 const router = Router();
 
-function getAdminConfig(): AdminConfig {
-  const stored = readJsonFile<AdminConfig>('admin.json', DEFAULT_ADMIN);
-  return {
-    username: stored?.username || DEFAULT_ADMIN.username,
-    passwordHash: process.env.ADMIN_PASSWORD_HASH || stored?.passwordHash || DEFAULT_ADMIN.passwordHash,
-    jwtSecret: process.env.JWT_SECRET || stored?.jwtSecret || DEFAULT_ADMIN.jwtSecret
-  };
-}
-
 /**
  * POST /api/auth/login
+ * Uses ADMIN_USERNAME / ADMIN_PASSWORD / JWT_SECRET env vars when set,
+ * otherwise falls back to username 'admin' and the existing unchanged password hash.
  */
 router.post('/login', async (req: Request, res: Response) => {
   try {
@@ -30,36 +29,29 @@ router.post('/login', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Username and password are required.' });
     }
 
-    const adminData = getAdminConfig();
-    if (!adminData.passwordHash || !adminData.jwtSecret) {
-      return res.status(500).json({ success: false, message: 'Admin authentication is not configured.' });
-    }
+    const stored = readJsonFile<AdminConfig>('admin.json', DEFAULT_ADMIN);
+    const expectedUsername = getEffectiveAdminUsername(stored);
+    const secret = getEffectiveJwtSecret(stored);
 
-    if (username.trim() !== adminData.username) {
+    if (username.trim() !== expectedUsername) {
       return res.status(401).json({ success: false, message: 'Invalid username or password.' });
     }
 
-    const isMatch = await bcrypt.compare(password, adminData.passwordHash);
+    const isMatch = await verifyAdminPassword(password, stored);
     if (!isMatch) {
       return res.status(401).json({ success: false, message: 'Invalid username or password.' });
     }
 
-    const token = jwt.sign(
-      { username: adminData.username },
-      adminData.jwtSecret,
-      { expiresIn: '24h' }
-    );
+    const token = jwt.sign({ username: expectedUsername }, secret, { expiresIn: '24h' });
 
     return res.json({
       success: true,
       message: 'Login successful.',
       token,
-      user: {
-        username: adminData.username
-      }
+      user: { username: expectedUsername }
     });
   } catch (err) {
-    console.error('Login error:', err);
+    console.error('Login error:', err instanceof Error ? err.message : 'Unknown error');
     return res.status(500).json({ success: false, message: 'Unable to sign in right now. Please try again.' });
   }
 });
@@ -79,6 +71,13 @@ router.get('/me', requireAdminAuth, (req: AuthenticatedRequest, res: Response) =
  */
 router.post('/change-password', requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
+    if (isEnvPasswordActive() || isServerlessEnv()) {
+      return res.status(400).json({
+        success: false,
+        message: 'On Vercel production, change ADMIN_PASSWORD in Project Settings → Environment Variables and redeploy.'
+      });
+    }
+
     const { currentPassword, newPassword, confirmPassword } = req.body ?? {};
 
     if (
@@ -96,33 +95,31 @@ router.post('/change-password', requireAdminAuth, async (req: AuthenticatedReque
       return res.status(400).json({ success: false, message: 'New password and confirmation do not match.' });
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ success: false, message: 'New password must be between 6 and 128 characters.' });
     }
 
-    const adminData = getAdminConfig();
-    const isCurrentMatch = await bcrypt.compare(currentPassword, adminData.passwordHash);
+    const stored = readJsonFile<AdminConfig>('admin.json', DEFAULT_ADMIN);
+    const isCurrentMatch = await verifyAdminPassword(currentPassword, stored);
     if (!isCurrentMatch) {
       return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
     }
 
+    const username = getEffectiveAdminUsername(stored);
+    const secret = getEffectiveJwtSecret(stored);
     const newHash = await bcrypt.hash(newPassword, 10);
-    const updatedAdminData: AdminConfig = {
-      username: adminData.username,
-      passwordHash: newHash,
-      jwtSecret: adminData.jwtSecret
-    };
 
-    const saved = writeJsonFile('admin.json', updatedAdminData);
-    if (!saved) {
-      return res.status(500).json({ success: false, message: 'Failed to update password.' });
+    const writeResult = await writeCollection<AdminConfig>('admin.json', {
+      username,
+      passwordHash: newHash,
+      jwtSecret: secret
+    });
+
+    if (!writeResult.ok) {
+      return res.status(503).json({ success: false, message: writeResult.error || 'Failed to update password.' });
     }
 
-    const newToken = jwt.sign(
-      { username: adminData.username },
-      adminData.jwtSecret,
-      { expiresIn: '24h' }
-    );
+    const newToken = jwt.sign({ username }, secret, { expiresIn: '24h' });
 
     return res.json({
       success: true,
@@ -130,7 +127,7 @@ router.post('/change-password', requireAdminAuth, async (req: AuthenticatedReque
       token: newToken
     });
   } catch (err) {
-    console.error('Change password error:', err);
+    console.error('Change password error:', err instanceof Error ? err.message : 'Unknown error');
     return res.status(500).json({ success: false, message: 'Failed to update password.' });
   }
 });

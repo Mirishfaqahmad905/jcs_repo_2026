@@ -1,5 +1,5 @@
-import fs from 'fs';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   DEFAULT_COLLEGE,
   DEFAULT_FACULTY,
@@ -15,8 +15,64 @@ import {
 } from '../src/data/defaults.js';
 import { DEFAULT_ADMIN } from './defaultAdmin.js';
 
-// In-memory cache used across warm serverless invocations and as a fallback when fs is read-only
-const inMemoryCache = new Map<string, unknown>();
+export type StorageMode = 'blob' | 'fallback';
+
+export interface BlobEnvelope<T> {
+  version: 1;
+  collection: string;
+  updatedAt: string;
+  data: T;
+}
+
+export interface WriteResult {
+  ok: boolean;
+  storage: StorageMode;
+  error?: string;
+}
+
+export interface BlobClientAdapter {
+  get: (
+    pathname: string,
+    options: { access: 'public' | 'private'; useCache?: boolean; token?: string }
+  ) => Promise<{ statusCode: number; stream: ReadableStream<Uint8Array> | null } | null>;
+  put: (
+    pathname: string,
+    body: string,
+    options: {
+      access: 'public' | 'private';
+      addRandomSuffix?: boolean;
+      allowOverwrite?: boolean;
+      contentType?: string;
+      token?: string;
+    }
+  ) => Promise<{ url: string; pathname: string }>;
+}
+
+const BLOB_PREFIX = 'jcs-data/';
+const CACHE_TTL_MS = 15_000;
+
+interface CacheEntry {
+  value: unknown;
+  cachedAt: number;
+}
+
+const cache = new Map<string, CacheEntry>();
+let resolvedBlobAccess: 'public' | 'private' | null = null;
+let injectedBlobClient: BlobClientAdapter | null = null;
+
+/**
+ * Allows unit tests to inject a mock Blob client without real network calls or secrets.
+ */
+export function setBlobClientForTests(client: BlobClientAdapter | null): void {
+  injectedBlobClient = client;
+  resolvedBlobAccess = null;
+  cache.clear();
+}
+
+export function clearStoreCache(): void {
+  cache.clear();
+  resolvedBlobAccess = null;
+}
 
 export function isServerlessEnv(): boolean {
   return Boolean(
@@ -24,6 +80,33 @@ export function isServerlessEnv(): boolean {
       process.env.AWS_LAMBDA_FUNCTION_NAME ||
       process.env.LAMBDA_TASK_ROOT
   );
+}
+
+export function hasBlobToken(): boolean {
+  const token = process.env.BLOB_READ_WRITE_TOKEN;
+  return Boolean(token && token.trim().length > 0);
+}
+
+export function getStorageMode(): StorageMode {
+  return hasBlobToken() ? 'blob' : 'fallback';
+}
+
+export function getBlobPathname(filename: string): string {
+  const safeName = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '');
+  return `${BLOB_PREFIX}${safeName}`;
+}
+
+export function getBlobAccessMode(): 'public' | 'private' {
+  if (resolvedBlobAccess) return resolvedBlobAccess;
+  const envAccess = process.env.BLOB_ACCESS?.trim().toLowerCase();
+  if (envAccess === 'private' || envAccess === 'public') {
+    return envAccess;
+  }
+  return 'public';
+}
+
+function getCollectionName(filename: string): string {
+  return path.basename(filename, '.json');
 }
 
 function cloneValue<T>(value: T): T {
@@ -34,7 +117,7 @@ function cloneValue<T>(value: T): T {
   }
 }
 
-function getBundledDefault<T>(filename: string, fallback: T): T {
+export function getBundledDefault<T>(filename: string, fallback: T): T {
   switch (filename) {
     case 'admin.json':
       return cloneValue(DEFAULT_ADMIN) as unknown as T;
@@ -59,6 +142,7 @@ function getBundledDefault<T>(filename: string, fallback: T): T {
     case 'carousel.json':
       return cloneValue(DEFAULT_CAROUSEL) as unknown as T;
     case 'inquiries.json':
+    case 'contact-messages.json':
       return cloneValue(DEFAULT_INQUIRIES) as unknown as T;
     default:
       return cloneValue(fallback);
@@ -69,99 +153,355 @@ function getStandardDir(): string {
   return path.join(process.cwd(), 'server', 'data');
 }
 
-function getTmpDir(): string {
-  return path.join('/tmp', 'jcs_data');
+function safeResolveLocalFile(baseDir: string, filename: string): string | null {
+  const safeName = path.basename(filename);
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedPath = path.resolve(resolvedBase, safeName);
+  if (!resolvedPath.startsWith(resolvedBase + path.sep)) {
+    return null;
+  }
+  return resolvedPath;
+}
+
+function isEnvelope<T>(parsed: unknown): parsed is BlobEnvelope<T> {
+  return (
+    Boolean(parsed) &&
+    typeof parsed === 'object' &&
+    !Array.isArray(parsed) &&
+    'version' in (parsed as Record<string, unknown>) &&
+    'data' in (parsed as Record<string, unknown>)
+  );
+}
+
+function unwrapEnvelope<T>(parsed: unknown): T {
+  if (isEnvelope<T>(parsed)) {
+    return parsed.data;
+  }
+  return parsed as T;
+}
+
+function buildEnvelope<T>(filename: string, data: T): BlobEnvelope<T> {
+  return {
+    version: 1,
+    collection: getCollectionName(filename),
+    updatedAt: new Date().toISOString(),
+    data
+  };
+}
+
+function isNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string; statusCode?: number; status?: number };
+  return (
+    e.name === 'BlobNotFoundError' ||
+    e.statusCode === 404 ||
+    e.status === 404 ||
+    /not\s*found/i.test(e.message || '')
+  );
+}
+
+function isAccessMismatchError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; message?: string };
+  return (
+    e.name === 'BlobAccessError' ||
+    /private.*public|public.*private|access/i.test(e.message || '')
+  );
+}
+
+async function getBlobClient(): Promise<BlobClientAdapter> {
+  if (injectedBlobClient) return injectedBlobClient;
+  const sdk = await import('@vercel/blob');
+  return {
+    get: async (pathname, options) => {
+      const res = await sdk.get(pathname, options);
+      if (!res) return null;
+      return {
+        statusCode: res.statusCode,
+        stream: res.statusCode === 200 ? res.stream : null
+      };
+    },
+    put: async (pathname, body, options) => {
+      const res = await sdk.put(pathname, body, options);
+      return { url: res.url, pathname: res.pathname };
+    }
+  };
+}
+
+async function readStreamText(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const response = new Response(stream);
+  return await response.text();
+}
+
+async function blobGetWithAccessFallback(
+  client: BlobClientAdapter,
+  pathname: string,
+  token: string
+): Promise<{ exists: boolean; text: string | null; access: 'public' | 'private' }> {
+  const primary = getBlobAccessMode();
+  const alternate: 'public' | 'private' = primary === 'public' ? 'private' : 'public';
+
+  for (const access of [primary, alternate]) {
+    try {
+      const res = await client.get(pathname, { access, useCache: false, token });
+      resolvedBlobAccess = access;
+      if (!res) {
+        return { exists: false, text: null, access };
+      }
+      if (res.statusCode === 200 && res.stream) {
+        const text = await readStreamText(res.stream);
+        return { exists: true, text, access };
+      }
+      return { exists: false, text: null, access };
+    } catch (err) {
+      if (isNotFoundError(err)) {
+        resolvedBlobAccess = access;
+        return { exists: false, text: null, access };
+      }
+      if (access === primary && isAccessMismatchError(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  return { exists: false, text: null, access: primary };
+}
+
+async function blobPutWithAccessFallback(
+  client: BlobClientAdapter,
+  pathname: string,
+  body: string,
+  token: string
+): Promise<{ url: string; pathname: string; access: 'public' | 'private' }> {
+  const primary = getBlobAccessMode();
+  const alternate: 'public' | 'private' = primary === 'public' ? 'private' : 'public';
+
+  for (const access of [primary, alternate]) {
+    try {
+      const res = await client.put(pathname, body, {
+        access,
+        addRandomSuffix: false,
+        allowOverwrite: true,
+        contentType: 'application/json',
+        token
+      });
+      resolvedBlobAccess = access;
+      return { ...res, access };
+    } catch (err) {
+      if (access === primary && isAccessMismatchError(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('Failed to write blob with available access modes.');
+}
+
+function getFreshCache<T>(filename: string): T | null {
+  const entry = cache.get(filename);
+  if (!entry) return null;
+  if (Date.now() - entry.cachedAt < CACHE_TTL_MS) {
+    return cloneValue(entry.value as T);
+  }
+  return null;
+}
+
+function getStaleCache<T>(filename: string): T | null {
+  const entry = cache.get(filename);
+  return entry ? cloneValue(entry.value as T) : null;
+}
+
+function setCache<T>(filename: string, value: T): void {
+  cache.set(filename, { value: cloneValue(value), cachedAt: Date.now() });
 }
 
 /**
- * Safely read JSON file with zero filesystem writes on serverless.
- * Fallback order on serverless: in-memory cache -> /tmp/jcs_data -> bundled server/data -> TS defaults.
+ * Durable async reader:
+ * - When BLOB_READ_WRITE_TOKEN is set: read-through cache (15s TTL) -> Vercel Blob.
+ *   Seeds default ONLY when blob does not exist yet (404 / null). Never overwrites existing blobs.
+ *   Never crashes on Blob outages (falls back to stale cache -> bundled default).
+ * - When token is absent: uses local JSON files (outside serverless) or in-memory/bundled defaults.
+ */
+export async function readCollection<T>(filename: string, defaultValue: T): Promise<T> {
+  if (hasBlobToken() && filename !== 'admin.json') {
+    const fresh = getFreshCache<T>(filename);
+    if (fresh !== null) return fresh;
+
+    const token = process.env.BLOB_READ_WRITE_TOKEN!.trim();
+    const pathname = getBlobPathname(filename);
+
+    try {
+      const client = await getBlobClient();
+      const result = await blobGetWithAccessFallback(client, pathname, token);
+
+      if (result.exists && result.text) {
+        const parsed = JSON.parse(result.text);
+        const unwrapped = unwrapEnvelope<T>(parsed);
+        if (unwrapped !== null && unwrapped !== undefined) {
+          setCache(filename, unwrapped);
+          return cloneValue(unwrapped);
+        }
+      }
+
+      // Blob does not exist yet: lazily seed once from bundled default.
+      const seedData = getBundledDefault<T>(filename, defaultValue);
+      try {
+        await blobPutWithAccessFallback(
+          client,
+          pathname,
+          JSON.stringify(buildEnvelope(filename, seedData), null, 2),
+          token
+        );
+      } catch {
+        // Non-fatal seed failure; still return bundled default cleanly.
+      }
+      setCache(filename, seedData);
+      return cloneValue(seedData);
+    } catch (err) {
+      console.error(
+        `[Blob Store] Read failed for ${pathname}:`,
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+      const stale = getStaleCache<T>(filename);
+      if (stale !== null) return stale;
+      return getBundledDefault<T>(filename, defaultValue);
+    }
+  }
+
+  return readJsonFile<T>(filename, defaultValue);
+}
+
+/**
+ * Durable async writer:
+ * - When BLOB_READ_WRITE_TOKEN is set: writes versioned JSON envelope to Vercel Blob
+ *   with addRandomSuffix: false, allowOverwrite: true, then updates cache.
+ *   Never throws unhandled errors.
+ * - admin.json is NEVER written to a public blob.
+ * - When token is absent: writes to local JSON (non-serverless) or in-memory cache.
+ */
+export async function writeCollection<T>(filename: string, data: T): Promise<WriteResult> {
+  if (hasBlobToken() && filename !== 'admin.json') {
+    const token = process.env.BLOB_READ_WRITE_TOKEN!.trim();
+    const pathname = getBlobPathname(filename);
+
+    try {
+      const client = await getBlobClient();
+      const serialized = JSON.stringify(buildEnvelope(filename, data), null, 2);
+      await blobPutWithAccessFallback(client, pathname, serialized, token);
+      setCache(filename, data);
+      return { ok: true, storage: 'blob' };
+    } catch (err) {
+      console.error(
+        `[Blob Store] Write failed for ${pathname}:`,
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+      return {
+        ok: false,
+        storage: 'blob',
+        error: 'Unable to save changes to persistent storage right now. Please try again.'
+      };
+    }
+  }
+
+  if (filename === 'admin.json' && isServerlessEnv()) {
+    setCache(filename, data);
+    return {
+      ok: false,
+      storage: getStorageMode(),
+      error: 'On Vercel, update ADMIN_PASSWORD in Project Settings → Environment Variables.'
+    };
+  }
+
+  const ok = writeJsonFile(filename, data);
+  return { ok, storage: 'fallback', ...(ok ? {} : { error: 'Failed to save data.' }) };
+}
+
+/**
+ * Synchronous fallback reader (used for local dev, admin.json fallback, and non-Blob environments).
  */
 export function readJsonFile<T>(filename: string, defaultValue: T): T {
+  const cached = getStaleCache<T>(filename);
+
   if (isServerlessEnv()) {
-    if (inMemoryCache.has(filename)) {
-      return cloneValue(inMemoryCache.get(filename) as T);
-    }
+    if (cached !== null) return cached;
 
-    const candidates = [
-      path.join(getTmpDir(), filename),
-      path.join(getStandardDir(), filename)
-    ];
-
-    for (const filePath of candidates) {
+    const localFile = safeResolveLocalFile(getStandardDir(), filename);
+    if (localFile) {
       try {
-        if (fs.existsSync(filePath)) {
-          const content = fs.readFileSync(filePath, 'utf-8');
-          const parsed = JSON.parse(content) as T;
-          if (parsed !== null && parsed !== undefined) {
-            inMemoryCache.set(filename, cloneValue(parsed));
-            return cloneValue(parsed);
+        if (fs.existsSync(localFile)) {
+          const parsed = JSON.parse(fs.readFileSync(localFile, 'utf-8'));
+          const unwrapped = unwrapEnvelope<T>(parsed);
+          if (unwrapped !== null && unwrapped !== undefined) {
+            setCache(filename, unwrapped);
+            return cloneValue(unwrapped);
           }
         }
       } catch {
-        // Ignore read/parse errors and continue to next fallback
+        // Fall through to bundled TS defaults
       }
     }
 
     const bundled = getBundledDefault<T>(filename, defaultValue);
-    inMemoryCache.set(filename, cloneValue(bundled));
+    setCache(filename, bundled);
     return cloneValue(bundled);
   }
 
-  // Standard local/container environment: disk-backed JSON with backup recovery
   const dataDir = getStandardDir();
-  const filePath = path.join(dataDir, filename);
+  const filePath = safeResolveLocalFile(dataDir, filename);
+  if (!filePath) {
+    return getBundledDefault<T>(filename, defaultValue);
+  }
 
   try {
     if (!fs.existsSync(filePath)) {
-      if (inMemoryCache.has(filename)) {
-        return cloneValue(inMemoryCache.get(filename) as T);
-      }
+      if (cached !== null) return cached;
       const initial = getBundledDefault<T>(filename, defaultValue);
       writeJsonFile(filename, initial);
       return cloneValue(initial);
     }
     const content = fs.readFileSync(filePath, 'utf-8');
-    const parsed = JSON.parse(content) as T;
-    inMemoryCache.set(filename, cloneValue(parsed));
-    return cloneValue(parsed);
+    const unwrapped = unwrapEnvelope<T>(JSON.parse(content));
+    setCache(filename, unwrapped);
+    return cloneValue(unwrapped);
   } catch (error) {
     console.error(`[JSON Store] Error reading ${filename}:`, error);
 
-    const backupPath = path.join(dataDir, 'backups', `${filename}.bak`);
-    if (fs.existsSync(backupPath)) {
+    const backupPath = safeResolveLocalFile(path.join(dataDir, 'backups'), `${filename}.bak`);
+    if (backupPath && fs.existsSync(backupPath)) {
       try {
-        const backupContent = fs.readFileSync(backupPath, 'utf-8');
-        const restored = JSON.parse(backupContent) as T;
-        inMemoryCache.set(filename, cloneValue(restored));
+        const restored = unwrapEnvelope<T>(JSON.parse(fs.readFileSync(backupPath, 'utf-8')));
+        setCache(filename, restored);
         return cloneValue(restored);
-      } catch (e) {
-        console.error(`[JSON Store] Failed to restore ${filename} from backup:`, e);
+      } catch {
+        // ignore backup error
       }
     }
 
-    if (inMemoryCache.has(filename)) {
-      return cloneValue(inMemoryCache.get(filename) as T);
-    }
+    if (cached !== null) return cached;
     return getBundledDefault<T>(filename, defaultValue);
   }
 }
 
 /**
- * Safely and atomically write JSON file.
- * On serverless, updates in-memory cache immediately and writes to /tmp best-effort without throwing.
+ * Synchronous atomic fallback writer (writes disk only outside serverless).
  */
 export function writeJsonFile<T>(filename: string, data: T): boolean {
-  inMemoryCache.set(filename, cloneValue(data));
+  setCache(filename, data);
 
-  const targetDir = isServerlessEnv() ? getTmpDir() : getStandardDir();
+  if (isServerlessEnv()) {
+    return true;
+  }
+
+  const targetDir = getStandardDir();
   const backupDir = path.join(targetDir, 'backups');
-  const filePath = path.join(targetDir, filename);
+  const filePath = safeResolveLocalFile(targetDir, filename);
+  if (!filePath) return false;
+
   const tempPath = path.join(
     targetDir,
-    `${filename}.${Date.now()}.${Math.random().toString(36).substring(2, 7)}.tmp`
+    `${path.basename(filename)}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`
   );
-  const backupPath = path.join(backupDir, `${filename}.bak`);
+  const backupPath = safeResolveLocalFile(backupDir, `${filename}.bak`);
 
   try {
     if (!fs.existsSync(targetDir)) {
@@ -171,41 +511,35 @@ export function writeJsonFile<T>(filename: string, data: T): boolean {
       fs.mkdirSync(backupDir, { recursive: true });
     }
 
-    const jsonString = JSON.stringify(data, null, 2);
-    fs.writeFileSync(tempPath, jsonString, 'utf-8');
+    fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
 
-    if (fs.existsSync(filePath)) {
+    if (backupPath && fs.existsSync(filePath)) {
       try {
         fs.copyFileSync(filePath, backupPath);
       } catch {
-        // Backup copy failure is non-fatal
+        // non-fatal
       }
     }
 
     fs.renameSync(tempPath, filePath);
     return true;
   } catch (error) {
-    if (!isServerlessEnv()) {
-      console.error(`[JSON Store] Error writing ${filename}:`, error);
-    }
+    console.error(`[JSON Store] Error writing ${filename}:`, error);
     try {
-      if (fs.existsSync(tempPath)) {
-        fs.unlinkSync(tempPath);
-      }
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
     } catch {
-      // ignore cleanup error
+      // ignore
     }
-    // Preserve in-memory state even in read-only filesystems
-    return true;
+    return false;
   }
 }
 
 /**
- * Initialize default JSON seed files in local (non-serverless) environments only.
- * Completely skipped on Vercel/Lambda so module import has zero filesystem side effects.
+ * Initialize local JSON seed files ONLY outside serverless/Blob environments.
+ * Never overwrites existing Blob or disk data on startup.
  */
 export async function initializeSeedData(): Promise<void> {
-  if (isServerlessEnv()) {
+  if (isServerlessEnv() || hasBlobToken()) {
     return;
   }
 
@@ -218,16 +552,13 @@ export async function initializeSeedData(): Promise<void> {
     return;
   }
 
-  const adminFile = path.join(dataDir, 'admin.json');
-  if (!fs.existsSync(adminFile)) {
+  const adminFile = safeResolveLocalFile(dataDir, 'admin.json');
+  if (adminFile && !fs.existsSync(adminFile)) {
     writeJsonFile('admin.json', DEFAULT_ADMIN);
   } else {
     const currentAdmin = readJsonFile('admin.json', DEFAULT_ADMIN);
     if (currentAdmin.username === 'jamal' || currentAdmin.username === 'jcsmayar') {
-      writeJsonFile('admin.json', {
-        ...currentAdmin,
-        username: 'admin'
-      });
+      writeJsonFile('admin.json', { ...currentAdmin, username: 'admin' });
     }
   }
 
@@ -242,4 +573,5 @@ export async function initializeSeedData(): Promise<void> {
   readJsonFile('settings.json', DEFAULT_SETTINGS);
   readJsonFile('carousel.json', DEFAULT_CAROUSEL);
   readJsonFile('inquiries.json', DEFAULT_INQUIRIES);
+  readJsonFile('contact-messages.json', DEFAULT_INQUIRIES);
 }

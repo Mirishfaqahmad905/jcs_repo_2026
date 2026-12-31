@@ -7,8 +7,10 @@ import {
   NotificationItem,
   GalleryItem,
   CollegeSettings,
+  CollegeStats,
   CarouselSlide,
-  InquiryItem
+  InquiryItem,
+  InquiryStatus
 } from '../types';
 import {
   DEFAULT_COLLEGE,
@@ -179,6 +181,32 @@ export async function fetchSettings(): Promise<CollegeSettings> {
     // Fallback below
   }
   return DEFAULT_SETTINGS;
+}
+
+export async function fetchStats(): Promise<CollegeStats> {
+  try {
+    const res = await fetch(`${API_BASE}/stats`, { cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) {
+      return json.data as CollegeStats;
+    }
+  } catch {
+    // Fallback below
+  }
+  return {
+    collegeName: DEFAULT_SETTINGS.collegeName,
+    established: DEFAULT_SETTINGS.established || DEFAULT_COLLEGE.established,
+    programsCount: DEFAULT_PROGRAMS.length,
+    activePrograms: DEFAULT_PROGRAMS.filter((p) => p.status !== 'inactive').length,
+    facultyCount: DEFAULT_FACULTY.length,
+    activeFaculty: DEFAULT_FACULTY.filter((f) => f.status !== 'disabled').length,
+    noticesCount: DEFAULT_NOTIFICATIONS.length,
+    activeNotices: DEFAULT_NOTIFICATIONS.filter((n) => n.status !== 'expired').length,
+    galleryCount: DEFAULT_GALLERY.length,
+    activeGallery: DEFAULT_GALLERY.filter((g) => g.status !== 'hidden').length,
+    admissionsStatus: DEFAULT_ADMISSIONS.status,
+    statsNote: DEFAULT_SETTINGS.statsNote || ''
+  };
 }
 
 /* ==========================================================================
@@ -665,6 +693,72 @@ export async function submitInquiry(payload: {
   }
 }
 
+export async function submitAdmissionInquiry(payload: {
+  name: string;
+  phone?: string;
+  email?: string;
+  program?: string;
+  subject?: string;
+  message: string;
+}): Promise<{ success: boolean; message?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/admissions/inquiries`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const json = await safeJson(res);
+    if (json) return json;
+    return {
+      success: false,
+      message: 'Unable to submit right now. Please contact the college office directly.'
+    };
+  } catch {
+    return {
+      success: false,
+      message: 'Unable to reach the server. Please try again or contact the college by phone.'
+    };
+  }
+}
+
+export async function submitContactMessage(payload: {
+  name: string;
+  phone?: string;
+  email?: string;
+  subject?: string;
+  message: string;
+}): Promise<{ success: boolean; message?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/contact/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const json = await safeJson(res);
+    if (json) return json;
+    return {
+      success: false,
+      message: 'Unable to send message right now. Please contact the college office directly.'
+    };
+  } catch {
+    return {
+      success: false,
+      message: 'Unable to reach the server. Please try again or contact the college by phone.'
+    };
+  }
+}
+
+export async function adminGetStats(): Promise<CollegeStats | null> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/stats`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) return json.data as CollegeStats;
+  } catch {
+    // Fallback below
+  }
+  return null;
+}
+
 export async function adminGetInquiries(): Promise<InquiryItem[]> {
   try {
     const res = await fetch(`${API_BASE}/admin/inquiries`, { headers: getAuthHeader(), cache: 'no-store' });
@@ -676,6 +770,51 @@ export async function adminGetInquiries(): Promise<InquiryItem[]> {
   return [];
 }
 
+export async function adminGetAdmissionsInquiries(): Promise<InquiryItem[]> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/admissions-inquiries`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && Array.isArray(json.data)) return json.data;
+  } catch {
+    // Fallback below
+  }
+  return [];
+}
+
+export async function adminGetContactMessages(): Promise<InquiryItem[]> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/contact-messages`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && Array.isArray(json.data)) return json.data;
+  } catch {
+    // Fallback below
+  }
+  return [];
+}
+
+export async function adminUpdateInquiryStatus(
+  id: string,
+  status: InquiryStatus,
+  source?: 'admissions' | 'contact'
+) {
+  const path =
+    source === 'contact'
+      ? `/admin/contact-messages/${id}`
+      : source === 'admissions'
+        ? `/admin/admissions-inquiries/${id}`
+        : `/admin/inquiries/${id}`;
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify({ status })
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update status.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
 export async function adminDeleteInquiry(id: string) {
   try {
     const res = await fetch(`${API_BASE}/admin/inquiries/${id}`, {
@@ -683,6 +822,18 @@ export async function adminDeleteInquiry(id: string) {
       headers: getAuthHeader()
     });
     return (await safeJson(res)) ?? { success: false, message: 'Failed to delete inquiry.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminDeleteContactMessage(id: string) {
+  try {
+    const res = await fetch(`${API_BASE}/admin/contact-messages/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeader()
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete message.' };
   } catch {
     return { success: false, message: 'Unable to reach the server.' };
   }

@@ -37,8 +37,10 @@ import {
   NotificationItem,
   GalleryItem,
   CollegeSettings,
+  CollegeStats,
   CarouselSlide,
-  InquiryItem
+  InquiryItem,
+  InquiryStatus
 } from '../types';
 
 import {
@@ -68,8 +70,12 @@ import {
   adminAddCarouselSlide,
   adminUpdateCarouselSlide,
   adminDeleteCarouselSlide,
-  adminGetInquiries,
+  adminGetAdmissionsInquiries,
+  adminGetContactMessages,
+  adminUpdateInquiryStatus,
   adminDeleteInquiry,
+  adminDeleteContactMessage,
+  adminGetStats,
   adminGetSettings,
   adminUpdateSettings,
   changeAdminPassword,
@@ -84,7 +90,7 @@ interface AdminDashboardProps {
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onViewPublicSite }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'faculty' | 'programs' | 'admissions' | 'about' | 'contact' | 'notifications' | 'gallery' | 'carousel' | 'inquiries' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'faculty' | 'programs' | 'admissions' | 'about' | 'contact' | 'notifications' | 'gallery' | 'carousel' | 'inquiries' | 'contact_messages' | 'settings'>('dashboard');
 
   // Master Data State
   const [faculty, setFaculty] = useState<Teacher[]>([]);
@@ -96,6 +102,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
   const [carousel, setCarousel] = useState<CarouselSlide[]>([]);
   const [inquiries, setInquiries] = useState<InquiryItem[]>([]);
+  const [contactMessages, setContactMessages] = useState<InquiryItem[]>([]);
+  const [stats, setStats] = useState<CollegeStats | null>(null);
   const [collegeSettings, setCollegeSettings] = useState<CollegeSettings | null>(null);
 
   // Status & Feedback messages
@@ -180,7 +188,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const [facData, progData, admData, abtData, conData, notData, galData, carData, inqData, setData] = await Promise.all([
+      const [
+        facData,
+        progData,
+        admData,
+        abtData,
+        conData,
+        notData,
+        galData,
+        carData,
+        admInqData,
+        msgData,
+        setData,
+        statsData
+      ] = await Promise.all([
         adminGetFaculty(),
         adminGetPrograms(),
         adminGetAdmissions(),
@@ -189,8 +210,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
         adminGetNotifications(),
         adminGetGallery(),
         adminGetCarousel(),
-        adminGetInquiries(),
-        adminGetSettings()
+        adminGetAdmissionsInquiries(),
+        adminGetContactMessages(),
+        adminGetSettings(),
+        adminGetStats()
       ]);
 
       setFaculty(facData);
@@ -201,8 +224,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
       setNotifications(notData);
       setGallery(galData);
       setCarousel(carData);
-      setInquiries(inqData);
+      setInquiries(admInqData);
+      setContactMessages(msgData);
       setCollegeSettings(setData);
+      setStats(statsData);
     } catch {
       showFeedback('error', 'Failed to load data! Please refresh the page.');
     } finally {
@@ -380,6 +405,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
     if (res.success) {
       showFeedback('success', 'Admissions section updated successfully.');
       loadAllData();
+    } else {
+      showFeedback('error', res.message || 'Failed to update admissions section.');
     }
   };
 
@@ -390,6 +417,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
     if (res.success) {
       showFeedback('success', 'College information updated.');
       loadAllData();
+    } else {
+      showFeedback('error', res.message || 'Failed to update college information.');
     }
   };
 
@@ -400,6 +429,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
     if (res.success) {
       showFeedback('success', 'Contact details updated.');
       loadAllData();
+    } else {
+      showFeedback('error', res.message || 'Failed to update contact details.');
     }
   };
 
@@ -410,6 +441,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
     if (res.success) {
       showFeedback('success', 'Settings saved.');
       loadAllData();
+    } else {
+      showFeedback('error', res.message || 'Failed to save settings.');
     }
   };
 
@@ -551,13 +584,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
      ========================================================================== */
 
   const handleDeleteInquiry = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this inquiry?')) return;
+    if (!confirm('Are you sure you want to delete this admission inquiry?')) return;
     const res = await adminDeleteInquiry(id);
     if (res?.success) {
       setInquiries(prev => prev.filter(item => String(item.id).trim() !== String(id).trim()));
-      showFeedback('success', res.message || 'Inquiry deleted.');
+      showFeedback('success', res.message || 'Admission inquiry deleted.');
+      loadAllData();
     } else {
       showFeedback('error', res?.message || 'Failed to delete inquiry.');
+    }
+  };
+
+  const handleDeleteContactMessage = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this contact message?')) return;
+    const res = await adminDeleteContactMessage(id);
+    if (res?.success) {
+      setContactMessages(prev => prev.filter(item => String(item.id).trim() !== String(id).trim()));
+      showFeedback('success', res.message || 'Contact message deleted.');
+      loadAllData();
+    } else {
+      showFeedback('error', res?.message || 'Failed to delete message.');
+    }
+  };
+
+  const handleUpdateSubmissionStatus = async (
+    id: string,
+    status: InquiryStatus,
+    source: 'admissions' | 'contact'
+  ) => {
+    const res = await adminUpdateInquiryStatus(id, status, source);
+    if (res?.success) {
+      if (source === 'admissions') {
+        setInquiries(prev => prev.map(i => (i.id === id ? { ...i, status } : i)));
+      } else {
+        setContactMessages(prev => prev.map(m => (m.id === id ? { ...m, status } : m)));
+      }
+      showFeedback('success', `Marked as ${status}.`);
+      adminGetStats().then((s) => s && setStats(s));
+    } else {
+      showFeedback('error', res?.message || 'Failed to update status.');
     }
   };
 
@@ -670,8 +735,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
     { id: 'notifications', label: 'Notices / Posts', icon: Bell },
     { id: 'gallery', label: 'Gallery', icon: Image },
     { id: 'carousel', label: 'Carousel Slides', icon: Sparkles },
-    { id: 'inquiries', label: `Inquiries (${inquiries.length})`, icon: Inbox },
-    { id: 'settings', label: 'Settings', icon: Settings },
+    { id: 'inquiries', label: `Admissions Inquiries (${inquiries.length})`, icon: Inbox },
+    { id: 'contact_messages', label: `Contact Messages (${contactMessages.length})`, icon: PhoneCall },
+    { id: 'settings', label: 'Settings & Stats', icon: Settings },
   ];
 
   return (
@@ -798,6 +864,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
                 </div>
                 <div className="text-3xl font-black text-white">{notifications.filter(n => n.status === 'active').length}</div>
                 <div className="text-xs text-slate-400">Popup Active: {notifications.filter(n => n.showAsPopup).length}</div>
+              </div>
+
+              <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span className="text-xs font-bold">Admissions Inquiries</span>
+                  <Inbox className="w-5 h-5 text-amber-400" />
+                </div>
+                <div className="text-3xl font-black text-white">{inquiries.length}</div>
+                <div className="text-xs text-slate-400">
+                  Unread: {inquiries.filter(i => !i.status || i.status === 'new').length}
+                </div>
+              </div>
+
+              <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span className="text-xs font-bold">Contact Messages</span>
+                  <PhoneCall className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div className="text-3xl font-black text-white">{contactMessages.length}</div>
+                <div className="text-xs text-slate-400">
+                  Unread: {contactMessages.filter(m => !m.status || m.status === 'new').length}
+                </div>
+              </div>
+
+              <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span className="text-xs font-bold">Gallery Items</span>
+                  <Image className="w-5 h-5 text-indigo-400" />
+                </div>
+                <div className="text-3xl font-black text-white">{gallery.length}</div>
+                <div className="text-xs text-slate-400">Active: {gallery.filter(g => g.status === 'active').length}</div>
+              </div>
+
+              <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span className="text-xs font-bold">Storage Mode</span>
+                  <Globe className="w-5 h-5 text-sky-400" />
+                </div>
+                <div className="text-xl font-black text-white">
+                  {stats?.storageMode === 'blob' ? 'Vercel Blob' : 'Fallback Store'}
+                </div>
+                <div className="text-xs text-slate-400">
+                  {stats?.established ? `Established ${stats.established}` : 'Live stats active'}
+                </div>
               </div>
 
             </div>
@@ -2020,55 +2130,164 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
           </div>
         )}
 
-        {/* TAB 8.7: INQUIRIES */}
+        {/* TAB 8.7: ADMISSIONS INQUIRIES */}
         {activeTab === 'inquiries' && (
           <div className="space-y-6 text-left">
-            <div>
-              <h1 className="text-3xl font-extrabold text-white">Inquiries</h1>
-              <p className="text-slate-400 text-xs mt-1">Messages submitted through the Admissions and Contact forms.</p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h1 className="text-3xl font-extrabold text-white">Admissions Inquiries</h1>
+                <p className="text-slate-400 text-xs mt-1">Inquiries submitted through the Admissions page form.</p>
+              </div>
+              <button
+                type="button"
+                onClick={loadAllData}
+                className="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold px-4 py-2 rounded-xl self-start"
+              >
+                Refresh
+              </button>
             </div>
 
             {inquiries.length === 0 ? (
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-2">
                 <Inbox className="w-10 h-10 text-slate-500 mx-auto" />
-                <p className="text-slate-300 font-bold">No inquiries yet</p>
-                <p className="text-xs text-slate-500">New contact and admission inquiries will appear here.</p>
+                <p className="text-slate-300 font-bold">No admissions inquiries yet</p>
+                <p className="text-xs text-slate-500">New admission inquiries will appear here.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {inquiries.map((inq) => (
-                  <div key={inq.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex items-start justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="bg-blue-900 text-blue-200 text-[10px] font-bold px-2 py-0.5 rounded uppercase">
-                          {inq.source}
-                        </span>
-                        {inq.program && (
-                          <span className="bg-slate-800 text-slate-200 text-[10px] font-bold px-2 py-0.5 rounded">
-                            {inq.program}
+                {inquiries.map((inq) => {
+                  const statusVal: InquiryStatus = inq.status === 'read' || inq.status === 'resolved' ? inq.status : 'new';
+                  return (
+                    <div key={inq.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="space-y-1.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                            statusVal === 'new'
+                              ? 'bg-amber-900/70 text-amber-200'
+                              : statusVal === 'resolved'
+                                ? 'bg-emerald-900/70 text-emerald-200'
+                                : 'bg-blue-900 text-blue-200'
+                          }`}>
+                            {statusVal}
                           </span>
-                        )}
-                        <span className="text-[11px] text-slate-400">
-                          {inq.createdAt ? new Date(inq.createdAt).toLocaleString() : ''}
-                        </span>
+                          {inq.program && (
+                            <span className="bg-slate-800 text-slate-200 text-[10px] font-bold px-2 py-0.5 rounded">
+                              {inq.program}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-slate-400">
+                            {inq.createdAt ? new Date(inq.createdAt).toLocaleString() : ''}
+                          </span>
+                        </div>
+                        <h4 className="font-bold text-white text-base">{inq.name}</h4>
+                        <p className="text-xs text-blue-300">
+                          {[inq.phone, inq.email].filter(Boolean).join(' • ')}
+                        </p>
+                        <p className="text-xs font-semibold text-slate-200">{inq.subject}</p>
+                        <p className="text-xs text-slate-400 whitespace-pre-line">{inq.message}</p>
                       </div>
-                      <h4 className="font-bold text-white text-base">{inq.name}</h4>
-                      <p className="text-xs text-blue-300">
-                        {[inq.phone, inq.email].filter(Boolean).join(' • ')}
-                      </p>
-                      <p className="text-xs font-semibold text-slate-200">{inq.subject}</p>
-                      <p className="text-xs text-slate-400 whitespace-pre-line">{inq.message}</p>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <select
+                          aria-label="Update inquiry status"
+                          value={statusVal}
+                          onChange={(e) => handleUpdateSubmissionStatus(inq.id, e.target.value as InquiryStatus, 'admissions')}
+                          className="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-bold px-2.5 py-2 rounded-lg"
+                        >
+                          <option value="new">New</option>
+                          <option value="read">Read</option>
+                          <option value="resolved">Resolved</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteInquiry(inq.id)}
+                          className="p-2 bg-red-950 hover:bg-red-900 text-red-300 rounded-lg text-xs"
+                          title="Delete inquiry"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteInquiry(inq.id)}
-                      className="p-2 bg-red-950 hover:bg-red-900 text-red-300 rounded-lg text-xs shrink-0"
-                      title="Delete inquiry"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 8.8: CONTACT MESSAGES */}
+        {activeTab === 'contact_messages' && (
+          <div className="space-y-6 text-left">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h1 className="text-3xl font-extrabold text-white">Contact Messages</h1>
+                <p className="text-slate-400 text-xs mt-1">Messages submitted through the Contact page form.</p>
+              </div>
+              <button
+                type="button"
+                onClick={loadAllData}
+                className="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold px-4 py-2 rounded-xl self-start"
+              >
+                Refresh
+              </button>
+            </div>
+
+            {contactMessages.length === 0 ? (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-2">
+                <PhoneCall className="w-10 h-10 text-slate-500 mx-auto" />
+                <p className="text-slate-300 font-bold">No contact messages yet</p>
+                <p className="text-xs text-slate-500">New contact form messages will appear here.</p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {contactMessages.map((msg) => {
+                  const statusVal: InquiryStatus = msg.status === 'read' || msg.status === 'resolved' ? msg.status : 'new';
+                  return (
+                    <div key={msg.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="space-y-1.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${
+                            statusVal === 'new'
+                              ? 'bg-amber-900/70 text-amber-200'
+                              : statusVal === 'resolved'
+                                ? 'bg-emerald-900/70 text-emerald-200'
+                                : 'bg-blue-900 text-blue-200'
+                          }`}>
+                            {statusVal}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {msg.createdAt ? new Date(msg.createdAt).toLocaleString() : ''}
+                          </span>
+                        </div>
+                        <h4 className="font-bold text-white text-base">{msg.name}</h4>
+                        <p className="text-xs text-blue-300">
+                          {[msg.phone, msg.email].filter(Boolean).join(' • ')}
+                        </p>
+                        <p className="text-xs font-semibold text-slate-200">{msg.subject}</p>
+                        <p className="text-xs text-slate-400 whitespace-pre-line">{msg.message}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <select
+                          aria-label="Update message status"
+                          value={statusVal}
+                          onChange={(e) => handleUpdateSubmissionStatus(msg.id, e.target.value as InquiryStatus, 'contact')}
+                          className="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-bold px-2.5 py-2 rounded-lg"
+                        >
+                          <option value="new">New</option>
+                          <option value="read">Read</option>
+                          <option value="resolved">Resolved</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteContactMessage(msg.id)}
+                          className="p-2 bg-red-950 hover:bg-red-900 text-red-300 rounded-lg text-xs"
+                          title="Delete message"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2168,12 +2387,65 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
               </form>
             </div>
 
-            {/* General Popup Settings */}
+            {/* College Info, Stats & Popup Settings */}
             {collegeSettings && (
               <form onSubmit={handleSaveSettings} className="bg-slate-900 p-8 rounded-2xl border border-slate-800 space-y-4">
-                <h3 className="text-xl font-bold text-blue-300 border-b border-slate-800 pb-3">Website Popup Settings</h3>
+                <h3 className="text-xl font-bold text-blue-300 border-b border-slate-800 pb-3">College Info, Stats & Popup Settings</h3>
 
-                <div className="flex items-center gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">College Name</label>
+                    <input
+                      type="text"
+                      value={collegeSettings.collegeName}
+                      onChange={(e) => setCollegeSettings({ ...collegeSettings, collegeName: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 mb-1">Established Year</label>
+                    <input
+                      type="text"
+                      value={collegeSettings.established || ''}
+                      onChange={(e) => setCollegeSettings({ ...collegeSettings, established: e.target.value })}
+                      placeholder="e.g. 2015"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-white text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1">Website Title</label>
+                  <input
+                    type="text"
+                    value={collegeSettings.websiteTitle}
+                    onChange={(e) => setCollegeSettings({ ...collegeSettings, websiteTitle: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-white text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1">Website Description</label>
+                  <textarea
+                    rows={2}
+                    value={collegeSettings.description}
+                    onChange={(e) => setCollegeSettings({ ...collegeSettings, description: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-white text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1">Stats Note (shown in /api/stats)</label>
+                  <input
+                    type="text"
+                    value={collegeSettings.statsNote || ''}
+                    onChange={(e) => setCollegeSettings({ ...collegeSettings, statsNote: e.target.value })}
+                    placeholder="Optional factual note for college stats"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-white text-sm"
+                  />
+                </div>
+
+                <div className="flex items-center gap-3 pt-2">
                   <input
                     type="checkbox"
                     id="popupEnabled"

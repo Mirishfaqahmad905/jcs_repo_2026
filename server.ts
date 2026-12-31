@@ -1,15 +1,15 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import path from 'path';
+import path from 'node:path';
 import cors from 'cors';
-import { initializeSeedData, isServerlessEnv } from './server/dataStore.js';
+import { initializeSeedData, isServerlessEnv, getStorageMode } from './server/dataStore.js';
 import authRoutes from './server/routes/auth.routes.js';
 import publicRoutes from './server/routes/public.routes.js';
 import adminRoutes from './server/routes/admin.routes.js';
 
 const isServerless = isServerlessEnv();
 
-// Only initialize local JSON seed files outside serverless environments
+// Only initialize local JSON seed files outside serverless/Blob environments
 if (!isServerless) {
   initializeSeedData().catch((err) => console.error('Seed error:', err));
 }
@@ -17,14 +17,54 @@ if (!isServerless) {
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-// Middlewares
-app.use(cors());
-app.use(express.json({ limit: '20mb' }));
-app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+const allowedOrigins = new Set(
+  [
+    process.env.APP_URL?.trim(),
+    'https://jcsmayar.vercel.app',
+    'https://jcs-repo-2026.vercel.app',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000'
+  ].filter((o): o is string => Boolean(o))
+);
 
-// Healthcheck
+// Middlewares
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
+    }
+  })
+);
+app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+
+// Return clean JSON error on malformed or oversized JSON bodies
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (err && typeof err === 'object') {
+    const e = err as { type?: string; status?: number };
+    if (e.type === 'entity.too.large' || e.status === 413) {
+      return res.status(413).json({ success: false, message: 'Request payload is too large.' });
+    }
+    if (err instanceof SyntaxError && 'body' in err) {
+      return res.status(400).json({ success: false, message: 'Invalid JSON request body.' });
+    }
+  }
+  return next(err);
+});
+
+// Healthcheck (never exposes secrets)
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ status: 'ok', college: 'Jamal College of Sciences, Mayar' });
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    success: true,
+    status: 'ok',
+    college: 'Jamal College of Sciences, Mayar',
+    storage: getStorageMode()
+  });
 });
 
 // API Routes
@@ -74,9 +114,9 @@ async function setupViteOrStatic() {
 
 // Express JSON error handler
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  console.error('Unhandled server error:', err);
+  console.error('Unhandled server error:', err instanceof Error ? err.message : 'Unknown error');
   if (res.headersSent) return;
-  res.status(500).json({ success: false, message: 'Internal server error' });
+  res.status(500).json({ success: false, message: 'Internal server error.' });
 });
 
 if (!isServerless) {
@@ -85,7 +125,7 @@ if (!isServerless) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`====================================================`);
     console.log(`Jamal College of Sciences, Mayar Server Running!`);
-    console.log(`Host: http://0.0.0.0:${PORT}`);
+    console.log(`Host: http://0.0.0.0:${PORT} (storage: ${getStorageMode()})`);
     console.log(`====================================================`);
   });
 }

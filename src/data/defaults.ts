@@ -276,6 +276,8 @@ export const DEFAULT_SETTINGS: CollegeSettings = {
   logoUrl: '/logo.svg',
   websiteTitle: 'Jamal College of Sciences, Mayar',
   description: 'Official portal for Jamal College of Sciences, Mayar Dir Lower.',
+  established: '2015',
+  statsNote: '',
   popupEnabled: true,
   popupDelay: 3000,
   popupMessage:

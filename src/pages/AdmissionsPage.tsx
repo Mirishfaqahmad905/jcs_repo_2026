@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AdmissionInfo, ContactInfo, Program } from '../types';
 import { Sparkles, CheckCircle, FileText, Calendar, BookOpen, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { WhatsAppButton, PhoneButton, EmailButton } from '../components/ContactComponents';
-import { submitInquiry } from '../services/api';
+import { submitAdmissionInquiry } from '../services/api';
 
 interface AdmissionsPageProps {
   admissions: AdmissionInfo | null;
@@ -21,6 +21,7 @@ export const AdmissionsPage: React.FC<AdmissionsPageProps> = ({ admissions, cont
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
+    email: '',
     program: availablePrograms[0] || 'Pre-Medical',
     message: ''
   });
@@ -33,19 +34,19 @@ export const AdmissionsPage: React.FC<AdmissionsPageProps> = ({ admissions, cont
     setErrorMessage(null);
     setSubmittedMessage(null);
 
-    if (!formData.name.trim() || !formData.phone.trim() || !formData.message.trim()) {
-      setErrorMessage('Please fill in your name, phone number, and message.');
+    if (!formData.name.trim() || (!formData.phone.trim() && !formData.email.trim()) || !formData.message.trim()) {
+      setErrorMessage('Please fill in your name, phone or email, and message.');
       return;
     }
 
     setSubmitting(true);
-    const res = await submitInquiry({
+    const res = await submitAdmissionInquiry({
       name: formData.name,
       phone: formData.phone,
+      email: formData.email,
       program: formData.program,
       subject: `Admission Inquiry - ${formData.program}`,
-      message: formData.message,
-      source: 'admissions'
+      message: formData.message
     });
     setSubmitting(false);
 
@@ -56,6 +57,7 @@ export const AdmissionsPage: React.FC<AdmissionsPageProps> = ({ admissions, cont
       setFormData({
         name: '',
         phone: '',
+        email: '',
         program: availablePrograms[0] || 'Pre-Medical',
         message: ''
       });
@@ -235,7 +237,21 @@ export const AdmissionsPage: React.FC<AdmissionsPageProps> = ({ admissions, cont
             />
           </div>
 
-          <div className="md:col-span-2">
+          <div>
+            <label htmlFor="adm-email" className="block text-xs font-bold text-slate-700 mb-1">
+              Email Address (optional)
+            </label>
+            <input
+              id="adm-email"
+              type="email"
+              value={formData.email}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-sm"
+              placeholder="name@example.com"
+            />
+          </div>
+
+          <div>
             <label htmlFor="adm-program" className="block text-xs font-bold text-slate-700 mb-1">
               Program of Interest
             </label>

@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
-import { readJsonFile, writeJsonFile } from '../dataStore.js';
+import crypto from 'node:crypto';
+import { readCollection, writeCollection } from '../dataStore.js';
+import { validateInquiryPayload, asyncHandler } from '../validation.js';
 import type {
   Teacher,
   Program,
@@ -10,7 +12,9 @@ import type {
   NotificationItem,
   GalleryItem,
   CollegeSettings,
-  CarouselSlide
+  CollegeStats,
+  CarouselSlide,
+  InquiryItem
 } from '../../src/types.js';
 import {
   DEFAULT_COLLEGE,
@@ -27,158 +31,246 @@ import {
 
 const router = Router();
 
+const MAX_STORED_SUBMISSIONS = 500;
+
 function setNoStore(res: Response) {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
 }
 
 // GET /api/college
-router.get('/college', (_req: Request, res: Response) => {
-  const data = readJsonFile('college.json', DEFAULT_COLLEGE);
-  return res.json({ success: true, data });
-});
+router.get(
+  '/college',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const data = await readCollection('college.json', DEFAULT_COLLEGE);
+    return res.json({ success: true, data: data || DEFAULT_COLLEGE });
+  })
+);
 
 // GET /api/faculty
-router.get('/faculty', (_req: Request, res: Response) => {
-  setNoStore(res);
-  const faculty = readJsonFile<Teacher[]>('faculty.json', DEFAULT_FACULTY);
-  const list = Array.isArray(faculty) && faculty.length > 0 ? faculty : DEFAULT_FACULTY;
-  const activeFaculty = list.filter((f) => f.status !== 'disabled');
-  return res.json({ success: true, data: activeFaculty });
-});
+router.get(
+  '/faculty',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const faculty = await readCollection<Teacher[]>('faculty.json', DEFAULT_FACULTY);
+    const list = Array.isArray(faculty) && faculty.length > 0 ? faculty : DEFAULT_FACULTY;
+    const activeFaculty = list
+      .filter((f) => f.status !== 'disabled')
+      .map((f) => ({ ...f, photo: '' }));
+    return res.json({ success: true, data: activeFaculty });
+  })
+);
 
 // GET /api/programs
-router.get('/programs', (_req: Request, res: Response) => {
-  setNoStore(res);
-  const programs = readJsonFile<Program[]>('programs.json', DEFAULT_PROGRAMS);
-  const list = Array.isArray(programs) && programs.length > 0 ? programs : DEFAULT_PROGRAMS;
-  const activePrograms = list.filter((p) => p.status !== 'inactive');
-  return res.json({ success: true, data: activePrograms });
-});
+router.get(
+  '/programs',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const programs = await readCollection<Program[]>('programs.json', DEFAULT_PROGRAMS);
+    const list = Array.isArray(programs) && programs.length > 0 ? programs : DEFAULT_PROGRAMS;
+    const activePrograms = list.filter((p) => p.status !== 'inactive');
+    return res.json({ success: true, data: activePrograms });
+  })
+);
 
 // GET /api/admissions
-router.get('/admissions', (_req: Request, res: Response) => {
-  setNoStore(res);
-  const admissions = readJsonFile<AdmissionInfo>('admissions.json', DEFAULT_ADMISSIONS);
-  return res.json({ success: true, data: admissions || DEFAULT_ADMISSIONS });
-});
+router.get(
+  '/admissions',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const admissions = await readCollection<AdmissionInfo>('admissions.json', DEFAULT_ADMISSIONS);
+    return res.json({ success: true, data: admissions || DEFAULT_ADMISSIONS });
+  })
+);
 
 // GET /api/about
-router.get('/about', (_req: Request, res: Response) => {
-  const about = readJsonFile<AboutInfo>('about.json', DEFAULT_ABOUT);
-  return res.json({ success: true, data: about || DEFAULT_ABOUT });
-});
+router.get(
+  '/about',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const about = await readCollection<AboutInfo>('about.json', DEFAULT_ABOUT);
+    return res.json({ success: true, data: about || DEFAULT_ABOUT });
+  })
+);
 
 // GET /api/contact
-router.get('/contact', (_req: Request, res: Response) => {
-  const contact = readJsonFile<ContactInfo>('contact.json', DEFAULT_CONTACT);
-  return res.json({ success: true, data: contact || DEFAULT_CONTACT });
-});
+router.get(
+  '/contact',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const contact = await readCollection<ContactInfo>('contact.json', DEFAULT_CONTACT);
+    return res.json({ success: true, data: contact || DEFAULT_CONTACT });
+  })
+);
 
-// GET /api/notifications
-router.get('/notifications', (_req: Request, res: Response) => {
+const handleGetNotifications = asyncHandler(async (_req: Request, res: Response) => {
   setNoStore(res);
-  const notifications = readJsonFile<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS);
+  const notifications = await readCollection<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS);
   const list = Array.isArray(notifications) && notifications.length > 0 ? notifications : DEFAULT_NOTIFICATIONS;
   const activeNotifications = list.filter((n) => n.status !== 'expired');
   return res.json({ success: true, data: activeNotifications });
 });
 
+// GET /api/notifications and alias GET /api/notices
+router.get('/notifications', handleGetNotifications);
+router.get('/notices', handleGetNotifications);
+
 // GET /api/gallery
-router.get('/gallery', (_req: Request, res: Response) => {
-  setNoStore(res);
-  const gallery = readJsonFile<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
-  const list = Array.isArray(gallery) && gallery.length > 0 ? gallery : DEFAULT_GALLERY;
-  const activeGallery = list.filter((g) => g.status !== 'hidden');
-  return res.json({ success: true, data: activeGallery });
-});
+router.get(
+  '/gallery',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
+    const list = Array.isArray(gallery) && gallery.length > 0 ? gallery : DEFAULT_GALLERY;
+    const activeGallery = list.filter((g) => g.status !== 'hidden');
+    return res.json({ success: true, data: activeGallery });
+  })
+);
 
 // GET /api/carousel
-router.get('/carousel', (_req: Request, res: Response) => {
-  const slides = readJsonFile<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
-  const list = Array.isArray(slides) && slides.length > 0 ? slides : DEFAULT_CAROUSEL;
-  const activeSlides = list.filter((s) => s.status !== 'hidden');
-  return res.json({ success: true, data: activeSlides });
-});
+router.get(
+  '/carousel',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
+    const list = Array.isArray(slides) && slides.length > 0 ? slides : DEFAULT_CAROUSEL;
+    const activeSlides = list.filter((s) => s.status !== 'hidden');
+    return res.json({ success: true, data: activeSlides });
+  })
+);
 
 // GET /api/settings
-router.get('/settings', (_req: Request, res: Response) => {
-  setNoStore(res);
-  const settings = readJsonFile<CollegeSettings>('settings.json', DEFAULT_SETTINGS);
-  return res.json({ success: true, data: settings || DEFAULT_SETTINGS });
-});
+router.get(
+  '/settings',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const settings = await readCollection<CollegeSettings>('settings.json', DEFAULT_SETTINGS);
+    return res.json({ success: true, data: settings || DEFAULT_SETTINGS });
+  })
+);
 
-function cleanField(value: unknown, maxLength: number): string {
-  if (typeof value !== 'string') return '';
-  return value.replace(/<[^>]*>?/gm, '').trim().slice(0, maxLength);
-}
+// GET /api/stats (public derived stats from live data/settings)
+router.get(
+  '/stats',
+  asyncHandler(async (_req: Request, res: Response) => {
+    setNoStore(res);
+    const [programs, faculty, notifications, gallery, admissions, settings, college] = await Promise.all([
+      readCollection<Program[]>('programs.json', DEFAULT_PROGRAMS),
+      readCollection<Teacher[]>('faculty.json', DEFAULT_FACULTY),
+      readCollection<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS),
+      readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY),
+      readCollection<AdmissionInfo>('admissions.json', DEFAULT_ADMISSIONS),
+      readCollection<CollegeSettings>('settings.json', DEFAULT_SETTINGS),
+      readCollection('college.json', DEFAULT_COLLEGE)
+    ]);
 
-// POST /api/inquiries - Store contact or admission inquiry
-router.post('/inquiries', (req: Request, res: Response) => {
-  try {
-    const body = req.body ?? {};
-    const name = cleanField(body.name, 120);
-    const phone = cleanField(body.phone, 40);
-    const email = cleanField(body.email, 160);
-    const program = cleanField(body.program, 80);
-    const subject = cleanField(body.subject, 160) || 'General Inquiry';
-    const message = cleanField(body.message, 2000);
-    const source = body.source === 'admissions' ? 'admissions' : 'contact';
+    const progList = Array.isArray(programs) ? programs : DEFAULT_PROGRAMS;
+    const facList = Array.isArray(faculty) ? faculty : DEFAULT_FACULTY;
+    const notifList = Array.isArray(notifications) ? notifications : DEFAULT_NOTIFICATIONS;
+    const galList = Array.isArray(gallery) ? gallery : DEFAULT_GALLERY;
 
-    if (!name || !message) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide your name and message.'
-      });
-    }
-
-    if (!phone && !email) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide a phone number or email address so we can respond.'
-      });
-    }
-
-    const inquiries = readJsonFile<Array<Record<string, string>>>('inquiries.json', []);
-    const newInquiry = {
-      id: `inq-${Date.now()}`,
-      name,
-      phone,
-      email,
-      program,
-      subject,
-      message,
-      source,
-      createdAt: new Date().toISOString()
+    const stats: CollegeStats = {
+      collegeName: settings?.collegeName || DEFAULT_SETTINGS.collegeName,
+      established: settings?.established || college?.established || DEFAULT_COLLEGE.established,
+      programsCount: progList.length,
+      activePrograms: progList.filter((p) => p.status !== 'inactive').length,
+      facultyCount: facList.length,
+      activeFaculty: facList.filter((f) => f.status !== 'disabled').length,
+      noticesCount: notifList.length,
+      activeNotices: notifList.filter((n) => n.status !== 'expired').length,
+      galleryCount: galList.length,
+      activeGallery: galList.filter((g) => g.status !== 'hidden').length,
+      admissionsStatus: admissions?.status === 'closed' ? 'closed' : 'open',
+      statsNote: settings?.statsNote || ''
     };
 
-    inquiries.unshift(newInquiry);
-    writeJsonFile('inquiries.json', inquiries.slice(0, 500));
+    return res.json({ success: true, data: stats });
+  })
+);
 
-    return res.status(201).json({
-      success: true,
-      message: 'Your inquiry has been submitted. The college office will review it shortly.',
-      data: { id: newInquiry.id }
-    });
-  } catch (err) {
-    console.error('Inquiry submission error:', err);
-    return res.status(500).json({
+async function saveSubmission(
+  req: Request,
+  res: Response,
+  forcedSource?: 'admissions' | 'contact'
+) {
+  const validated = validateInquiryPayload(req.body, forcedSource);
+  if (validated.ok === false) {
+    return res.status(validated.status).json({ success: false, message: validated.message });
+  }
+
+  const data = validated.value;
+  const filename = data.source === 'contact' ? 'contact-messages.json' : 'inquiries.json';
+  const idPrefix = data.source === 'contact' ? 'msg' : 'inq';
+
+  const existing = await readCollection<InquiryItem[]>(filename, []);
+  const list = Array.isArray(existing) ? existing : [];
+
+  const newEntry: InquiryItem = {
+    id: `${idPrefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    name: data.name,
+    phone: data.phone,
+    email: data.email,
+    program: data.program,
+    subject: data.subject,
+    message: data.message,
+    source: data.source,
+    status: 'new',
+    createdAt: new Date().toISOString()
+  };
+
+  list.unshift(newEntry);
+  const result = await writeCollection<InquiryItem[]>(filename, list.slice(0, MAX_STORED_SUBMISSIONS));
+  if (!result.ok) {
+    return res.status(503).json({
       success: false,
-      message: 'Unable to submit your inquiry right now. Please try again later.'
+      message: result.error || 'Unable to save your submission right now. Please try again later.'
     });
   }
-});
+
+  const message =
+    data.source === 'contact'
+      ? 'Your message has been received. The college office will review it shortly.'
+      : 'Your admission inquiry has been submitted. The college office will review it shortly.';
+
+  return res.status(201).json({
+    success: true,
+    message,
+    data: { id: newEntry.id, source: newEntry.source, status: newEntry.status, createdAt: newEntry.createdAt }
+  });
+}
+
+// POST /api/inquiries (existing unified endpoint; routes by source)
+router.post(
+  '/inquiries',
+  asyncHandler(async (req: Request, res: Response) => saveSubmission(req, res))
+);
+
+// POST /api/admissions/inquiries (dedicated admissions inquiry endpoint)
+router.post(
+  '/admissions/inquiries',
+  asyncHandler(async (req: Request, res: Response) => saveSubmission(req, res, 'admissions'))
+);
+
+// POST /api/contact/messages (dedicated contact message endpoint)
+router.post(
+  '/contact/messages',
+  asyncHandler(async (req: Request, res: Response) => saveSubmission(req, res, 'contact'))
+);
 
 // POST /api/translate - Convert Urdu text to English
-router.post('/translate', async (req: Request, res: Response) => {
-  try {
+router.post(
+  '/translate',
+  asyncHandler(async (req: Request, res: Response) => {
     const { text } = req.body ?? {};
     if (!text || typeof text !== 'string' || !text.trim()) {
       return res.status(400).json({ success: false, message: 'Please provide Urdu text.' });
     }
+    if (text.length > 5000) {
+      return res.status(400).json({ success: false, message: 'Text is too long to translate.' });
+    }
 
     const trimmedText = text.trim();
 
-    // Load @google/genai dynamically only when GEMINI_API_KEY is configured
     if (process.env.GEMINI_API_KEY) {
       try {
         const { GoogleGenAI } = await import('@google/genai');
@@ -240,10 +332,7 @@ router.post('/translate', async (req: Request, res: Response) => {
     }
 
     return res.json({ success: true, translatedText: result, engine: 'local' });
-  } catch (err) {
-    console.error('Translation route error:', err);
-    return res.status(500).json({ success: false, message: 'Translation service error' });
-  }
-});
+  })
+);
 
 export default router;
