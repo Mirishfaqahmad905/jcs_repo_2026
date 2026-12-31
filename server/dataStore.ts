@@ -43,6 +43,7 @@ export interface BlobClientAdapter {
       addRandomSuffix?: boolean;
       allowOverwrite?: boolean;
       contentType?: string;
+      cacheControlMaxAge?: number;
       token?: string;
     }
   ) => Promise<{ url: string; pathname: string }>;
@@ -202,6 +203,45 @@ function buildEnvelope<T>(filename: string, data: T): BlobEnvelope<T> {
   };
 }
 
+function sanitizeBlobError(err: unknown, activeToken?: string): string {
+  const parts: string[] = [];
+  if (err && typeof err === 'object') {
+    const e = err as { name?: unknown; message?: unknown; statusCode?: unknown; status?: unknown; code?: unknown; cause?: unknown };
+    const name = typeof e.name === 'string' && e.name && e.name !== 'Error' ? e.name : '';
+    const msg = typeof e.message === 'string' ? e.message.trim() : '';
+    const status = e.statusCode ?? e.status;
+    if (name && msg && !msg.startsWith(name)) {
+      parts.push(`${name}: ${msg}`);
+    } else if (msg) {
+      parts.push(msg);
+    } else if (name) {
+      parts.push(name);
+    }
+    if (status) {
+      parts.push(`status ${status}`);
+    }
+    if (e.cause && typeof e.cause === 'object') {
+      const causeMsg = (e.cause as { message?: unknown }).message;
+      if (typeof causeMsg === 'string' && causeMsg.trim() && !msg.includes(causeMsg.trim())) {
+        parts.push(causeMsg.trim());
+      }
+    }
+  } else if (typeof err === 'string' && err.trim()) {
+    parts.push(err.trim());
+  }
+
+  let combined = parts.filter(Boolean).join(' | ') || 'Unknown Blob storage error.';
+  if (activeToken && activeToken.trim()) {
+    combined = combined.split(activeToken.trim()).join('[REDACTED]');
+  }
+  combined = combined
+    .replace(/vercel_blob_[a-z0-9_]+/gi, '[REDACTED_TOKEN]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/\btoken=[A-Za-z0-9._-]+/gi, 'token=[REDACTED]');
+
+  return combined.length > 260 ? `${combined.slice(0, 257)}...` : combined;
+}
+
 function isNotFoundError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const e = err as { name?: string; message?: string; statusCode?: number; status?: number };
@@ -215,10 +255,13 @@ function isNotFoundError(err: unknown): boolean {
 
 function isAccessMismatchError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
-  const e = err as { name?: string; message?: string };
+  const e = err as { name?: string; message?: string; statusCode?: number; status?: number };
+  const msg = e.message || '';
   return (
     e.name === 'BlobAccessError' ||
-    /private.*public|public.*private|access/i.test(e.message || '')
+    e.statusCode === 403 ||
+    e.status === 403 ||
+    /private.*public|public.*private|cannot use.*(?:public|private)|access/i.test(msg)
   );
 }
 
@@ -595,13 +638,25 @@ export interface ImageUploadResult {
   ok: boolean;
   url?: string;
   pathname?: string;
+  access?: 'public' | 'private';
   status?: number;
   error?: string;
 }
 
+const IMAGE_CACHE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+const ALLOWED_UPLOAD_FOLDERS = new Set(['announcements', 'applications', 'gallery']);
+
+function normalizeImageMime(contentType: string): string {
+  const clean = (contentType || '').split(';')[0].trim().toLowerCase();
+  if (clean === 'image/jpg') return 'image/jpeg';
+  if (/^image\/(?:jpeg|png|webp|gif)$/.test(clean)) return clean;
+  return 'image/jpeg';
+}
+
 /**
  * Upload a validated image Buffer to Vercel Blob under jcs-uploads/<folder>/...
- * Never crashes when BLOB_READ_WRITE_TOKEN is absent (returns clean error so UI can fall back to URL).
+ * Automatically tries configured BLOB_ACCESS (public/private) and falls back to the opposite access mode on mismatch.
+ * Surfaces sanitized underlying @vercel/blob errors instead of generic messages.
  */
 export async function uploadImageToBlob(
   folder: 'announcements' | 'applications' | 'gallery',
@@ -619,30 +674,143 @@ export async function uploadImageToBlob(
   }
 
   const token = process.env.BLOB_READ_WRITE_TOKEN!.trim();
-  const cleanName = path.basename(safeFilename).replace(/[^a-zA-Z0-9._-]/g, '-');
-  const pathname = options?.fixedPathname
-    ? `jcs-uploads/${folder}/${path.basename(options.fixedPathname).replace(/[^a-zA-Z0-9._-]/g, '-')}`
-    : `jcs-uploads/${folder}/${Date.now()}-${cleanName}`;
+  const bodyBuffer = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (bodyBuffer.length === 0) {
+    return { ok: false, status: 400, error: 'Image buffer is empty.' };
+  }
+
+  const baseTarget = options?.fixedPathname
+    ? path.basename(options.fixedPathname).replace(/[^a-zA-Z0-9._-]/g, '-')
+    : `${Date.now()}-${path.basename(safeFilename).replace(/[^a-zA-Z0-9._-]/g, '-')}`;
+  const cleanTarget = baseTarget.replace(/^-+/, '') || `image-${Date.now()}.jpg`;
+  const pathname = `jcs-uploads/${folder}/${cleanTarget}`;
+  const normalizedContentType = normalizeImageMime(contentType);
+  const allowOverwrite = options?.allowOverwrite ?? true;
+
+  const primary = getBlobAccessMode();
+  const alternate: 'public' | 'private' = primary === 'public' ? 'private' : 'public';
 
   try {
     const client = await getBlobClient();
-    const res = await client.put(pathname, buffer, {
-      access: 'public',
-      addRandomSuffix: false,
-      allowOverwrite: Boolean(options?.allowOverwrite),
-      contentType,
-      token
-    });
-    return { ok: true, url: res.url, pathname: res.pathname };
-  } catch (err) {
+    let lastErr: unknown;
+
+    for (const access of [primary, alternate]) {
+      try {
+        const res = await client.put(pathname, bodyBuffer, {
+          access,
+          addRandomSuffix: false,
+          allowOverwrite,
+          contentType: normalizedContentType,
+          cacheControlMaxAge: IMAGE_CACHE_MAX_AGE_SECONDS,
+          token
+        });
+        resolvedBlobAccess = access;
+        const publicUrl =
+          access === 'private' || /\.private\.blob\.vercel-storage\.com/i.test(res.url)
+            ? `/api/media/blob/${folder}/${encodeURIComponent(cleanTarget)}`
+            : res.url;
+        return { ok: true, url: publicUrl, pathname: res.pathname, access };
+      } catch (err) {
+        lastErr = err;
+        const detail = sanitizeBlobError(err, token);
+        if (access === primary && isAccessMismatchError(err)) {
+          console.warn(
+            `[Blob Upload] Access "${primary}" rejected for ${pathname} (${detail}); retrying "${alternate}".`
+          );
+          continue;
+        }
+        console.error(
+          `[Blob Upload] Failed for ${pathname} (access=${access}, bytes=${bodyBuffer.length}, contentType=${normalizedContentType}): ${detail}`
+        );
+        return {
+          ok: false,
+          status: 503,
+          error: detail
+        };
+      }
+    }
+
+    const finalDetail = sanitizeBlobError(lastErr, token);
     console.error(
-      `[Blob Upload] Failed for ${pathname}:`,
-      err instanceof Error ? err.message : 'Unknown error'
+      `[Blob Upload] Failed after access retries for ${pathname} (bytes=${bodyBuffer.length}, contentType=${normalizedContentType}): ${finalDetail}`
     );
     return {
       ok: false,
       status: 503,
-      error: 'Failed to upload image to storage right now. Please try again or paste an image URL.'
+      error: finalDetail
     };
+  } catch (err) {
+    const detail = sanitizeBlobError(err, token);
+    console.error(
+      `[Blob Upload] Unexpected failure for ${pathname} (bytes=${bodyBuffer.length}, contentType=${normalizedContentType}): ${detail}`
+    );
+    return {
+      ok: false,
+      status: 503,
+      error: detail
+    };
+  }
+}
+
+/**
+ * Safely reads an uploaded image blob under jcs-uploads/<folder>/<filename>
+ * for stores configured with private access. Never accesses jcs-data/.
+ */
+export async function readUploadedBlob(
+  folder: string,
+  filename: string
+): Promise<{ ok: true; stream: ReadableStream<Uint8Array>; contentType: string } | { ok: false; status: number }> {
+  if (!hasBlobToken()) {
+    return { ok: false, status: 404 };
+  }
+  if (!ALLOWED_UPLOAD_FOLDERS.has(folder)) {
+    return { ok: false, status: 400 };
+  }
+  const safeName = path.basename(filename);
+  if (
+    safeName !== filename ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,160}\.(?:jpe?g|png|webp|gif)$/i.test(safeName)
+  ) {
+    return { ok: false, status: 400 };
+  }
+
+  const ext = path.extname(safeName).toLowerCase();
+  const contentType =
+    ext === '.png'
+      ? 'image/png'
+      : ext === '.webp'
+        ? 'image/webp'
+        : ext === '.gif'
+          ? 'image/gif'
+          : 'image/jpeg';
+
+  const token = process.env.BLOB_READ_WRITE_TOKEN!.trim();
+  const pathname = `jcs-uploads/${folder}/${safeName}`;
+  const primary = getBlobAccessMode();
+  const alternate: 'public' | 'private' = primary === 'public' ? 'private' : 'public';
+
+  try {
+    const client = await getBlobClient();
+    for (const access of [primary, alternate]) {
+      try {
+        const res = await client.get(pathname, { access, useCache: true, token });
+        resolvedBlobAccess = access;
+        if (res && res.statusCode === 200 && res.stream) {
+          return { ok: true, stream: res.stream, contentType };
+        }
+        return { ok: false, status: 404 };
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          return { ok: false, status: 404 };
+        }
+        if (access === primary && isAccessMismatchError(err)) {
+          continue;
+        }
+        return { ok: false, status: 502 };
+      }
+    }
+    return { ok: false, status: 404 };
+  } catch {
+    return { ok: false, status: 502 };
   }
 }

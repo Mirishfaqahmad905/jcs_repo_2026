@@ -12,7 +12,7 @@ import { cleanString } from './validation.js';
 import { DEFAULT_GALLERY, DEFAULT_CAROUSEL } from '../src/data/defaults.js';
 import type { GalleryItem, CarouselSlide } from '../src/types.js';
 
-export const FACEBOOK_IMPORT_VERSION = 2;
+export const FACEBOOK_IMPORT_VERSION = 3;
 export const FACEBOOK_PAGE_URL = 'https://www.facebook.com/JCSmayar/photos';
 export const FACEBOOK_PAGE_CANDIDATE_URLS = [
   'https://www.facebook.com/JCSmayar/photos',
@@ -645,8 +645,11 @@ export async function downloadAndValidateImage(
     throw new Error(`Image server returned status ${response.status}.`);
   }
 
-  const contentType = (response.headers.get('content-type') || '').toLowerCase();
-  if (!contentType.startsWith('image/')) {
+  const rawHeaderMime = (response.headers.get('content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (!rawHeaderMime.startsWith('image/')) {
     throw new Error('The URL did not return an image file.');
   }
 
@@ -667,7 +670,14 @@ export async function downloadAndValidateImage(
     throw new Error('Image is too small and appears to be a thumbnail or icon.');
   }
 
-  return { buffer, mime: format.mime, ext: format.ext, finalUrl };
+  const normalizedMime =
+    rawHeaderMime === 'image/jpg'
+      ? 'image/jpeg'
+      : /^image\/(?:jpeg|png|webp|gif)$/.test(rawHeaderMime)
+        ? rawHeaderMime
+        : format.mime;
+
+  return { buffer, mime: normalizedMime, ext: format.ext, finalUrl };
 }
 
 /* ==========================================================================
@@ -1045,6 +1055,16 @@ async function downloadFacebookCandidateImage(candidate: FacebookPhotoCandidate)
   throw lastErr instanceof Error ? lastErr : new Error('Failed to download Facebook image.');
 }
 
+export function isFbcdnFallbackUrl(urlStr: unknown): boolean {
+  if (typeof urlStr !== 'string' || !urlStr.trim()) return false;
+  try {
+    const parsed = new URL(urlStr.trim());
+    return parsed.hostname.toLowerCase().endsWith('.fbcdn.net');
+  } catch {
+    return false;
+  }
+}
+
 export async function importPhotosFromFacebook(options?: {
   force?: boolean;
   maxPhotos?: number;
@@ -1103,40 +1123,53 @@ export async function importPhotosFromFacebook(options?: {
     ? existingCarousel.filter((slide) => !isUnsplashStockUrl(slide?.imageUrl))
     : [];
 
-  const existingFbIds = new Set(
-    galleryList
-      .map((item) => item.facebookPhotoId?.trim())
-      .filter((id): id is string => Boolean(id))
-  );
-  const existingCarouselFbIds = new Set(
-    carouselList
-      .map((slide) => slide.facebookPhotoId?.trim())
-      .filter((id): id is string => Boolean(id))
-  );
+  const existingByFbId = new Map<string, GalleryItem>();
+  for (const item of galleryList) {
+    const fbId = item.facebookPhotoId?.trim();
+    if (fbId && !existingByFbId.has(fbId)) {
+      existingByFbId.set(fbId, item);
+    }
+  }
+
+  const existingCarouselByFbId = new Map<string, CarouselSlide>();
+  for (const slide of carouselList) {
+    const fbId = slide.facebookPhotoId?.trim();
+    if (fbId && !existingCarouselByFbId.has(fbId)) {
+      existingCarouselByFbId.set(fbId, slide);
+    }
+  }
 
   let nextGalleryOrder = getNextOrder(galleryList);
   let nextCarouselOrder = getNextOrder(carouselList);
   let imported = 0;
+  let upgraded = 0;
   let skipped = 0;
+  let mutated = false;
   const errors: string[] = [];
   const today = new Date().toISOString().split('T')[0];
 
-  const pendingCandidates: FacebookPhotoCandidate[] = [];
+  const pendingCandidates: Array<{ candidate: FacebookPhotoCandidate; existingItem?: GalleryItem }> = [];
   const seenCandidateIds = new Set<string>();
   for (const candidate of candidates) {
-    if (existingFbIds.has(candidate.photoId) || seenCandidateIds.has(candidate.photoId)) {
+    if (seenCandidateIds.has(candidate.photoId)) {
       skipped += 1;
       continue;
     }
     seenCandidateIds.add(candidate.photoId);
-    pendingCandidates.push(candidate);
+
+    const existingItem = existingByFbId.get(candidate.photoId);
+    if (existingItem && !isFbcdnFallbackUrl(existingItem.imageUrl)) {
+      skipped += 1;
+      continue;
+    }
+    pendingCandidates.push({ candidate, existingItem });
   }
 
   const BATCH_SIZE = 4;
   for (let i = 0; i < pendingCandidates.length; i += BATCH_SIZE) {
     const batch = pendingCandidates.slice(i, i + BATCH_SIZE);
     const batchResults = await Promise.all(
-      batch.map(async (candidate) => {
+      batch.map(async ({ candidate, existingItem }) => {
         try {
           const downloaded = await downloadFacebookCandidateImage(candidate);
           const fixedFilename = `facebook-${candidate.photoId}.${downloaded.ext}`;
@@ -1145,22 +1178,34 @@ export async function importPhotosFromFacebook(options?: {
             fixedFilename,
             downloaded.buffer,
             downloaded.mime,
-            { fixedPathname: fixedFilename, allowOverwrite: false }
+            { fixedPathname: fixedFilename, allowOverwrite: true }
           );
 
-          if (!uploadRes.ok || !uploadRes.url) {
+          if (uploadRes.ok && uploadRes.url) {
             return {
-              ok: false as const,
-              skipped: false as const,
+              ok: true as const,
               photoId: candidate.photoId,
-              error: `Photo ${candidate.photoId}: ${uploadRes.error || 'Upload failed.'}`
+              url: uploadRes.url,
+              existingItem,
+              usedFallback: false as const,
+              warning: ''
             };
           }
+
+          const uploadErr = uploadRes.error || 'Upload failed.';
+          const fallbackUrl = isAllowedFbcdnImageUrl(downloaded.finalUrl)
+            ? downloaded.finalUrl
+            : candidate.url;
+          const warning = `Photo ${candidate.photoId}: ${uploadErr}`;
+          console.warn(`[Facebook Import] Blob put failed for ${candidate.photoId}; using direct fbcdn fallback (${uploadErr})`);
 
           return {
             ok: true as const,
             photoId: candidate.photoId,
-            url: uploadRes.url
+            url: fallbackUrl,
+            existingItem,
+            usedFallback: true as const,
+            warning
           };
         } catch (err) {
           return {
@@ -1180,8 +1225,27 @@ export async function importPhotosFromFacebook(options?: {
         continue;
       }
 
+      if (res.warning && errors.length < 5) {
+        errors.push(res.warning);
+      }
+
+      if (res.existingItem) {
+        if (!res.usedFallback && res.existingItem.imageUrl !== res.url) {
+          res.existingItem.imageUrl = res.url;
+          const slide = existingCarouselByFbId.get(res.photoId);
+          if (slide) {
+            slide.imageUrl = res.url;
+          }
+          upgraded += 1;
+          mutated = true;
+        } else {
+          skipped += 1;
+        }
+        continue;
+      }
+
       const galleryId = `gal-fb-${res.photoId}`;
-      galleryList.push({
+      const newItem: GalleryItem = {
         id: galleryId,
         title: FACEBOOK_DEFAULT_CAPTION,
         description: `Imported from ${FACEBOOK_SOURCE}`,
@@ -1193,11 +1257,12 @@ export async function importPhotosFromFacebook(options?: {
         order: nextGalleryOrder++,
         facebookPhotoId: res.photoId,
         addToCarousel: true
-      });
-      existingFbIds.add(res.photoId);
+      };
+      galleryList.push(newItem);
+      existingByFbId.set(res.photoId, newItem);
 
-      if (!existingCarouselFbIds.has(res.photoId)) {
-        carouselList.push({
+      if (!existingCarouselByFbId.has(res.photoId)) {
+        const newSlide: CarouselSlide = {
           id: `slide-fb-${res.photoId}`,
           title: 'Jamal College of Sciences, Mayar',
           subtitle: FACEBOOK_DEFAULT_CAPTION,
@@ -1208,15 +1273,17 @@ export async function importPhotosFromFacebook(options?: {
           source: FACEBOOK_SOURCE,
           facebookPhotoId: res.photoId,
           galleryId
-        });
-        existingCarouselFbIds.add(res.photoId);
+        };
+        carouselList.push(newSlide);
+        existingCarouselByFbId.set(res.photoId, newSlide);
       }
 
       imported += 1;
+      mutated = true;
     }
   }
 
-  if (imported > 0) {
+  if (mutated) {
     const savedGallery = await writeCollection<GalleryItem[]>('gallery.json', galleryList);
     if (!savedGallery.ok) {
       errors.push(savedGallery.error || 'Failed to save gallery.json.');
@@ -1227,20 +1294,23 @@ export async function importPhotosFromFacebook(options?: {
     }
   }
 
+  const totalAffected = imported + upgraded;
   const message =
     imported > 0
       ? `Imported ${imported} photo${imported === 1 ? '' : 's'} from Facebook (${skipped} skipped).`
-      : skipped > 0
-        ? `No new photos to import (${skipped} already imported or skipped).`
-        : 'No new downloadable photos were found.';
+      : upgraded > 0
+        ? `Upgraded ${upgraded} Facebook photo${upgraded === 1 ? '' : 's'} to Blob storage.`
+        : skipped > 0
+          ? `No new photos to import (${skipped} already imported or skipped).`
+          : 'No new downloadable photos were found.';
 
   await saveImportMeta({
     importVersion: FACEBOOK_IMPORT_VERSION,
     lastAttemptAt: new Date(getNow()).toISOString(),
     found: candidates.length,
-    imported,
+    imported: totalAffected,
     skipped,
-    error: imported === 0 && errors.length > 0 ? cleanString(errors[0], 400) : '',
+    error: errors.length > 0 ? cleanString(errors[0], 400) : '',
     lastStatus: 'ok'
   });
 
@@ -1248,7 +1318,7 @@ export async function importPhotosFromFacebook(options?: {
     ok: true,
     blocked: false,
     found: candidates.length,
-    imported,
+    imported: totalAffected,
     skipped,
     discovered: candidates.length,
     total: galleryList.length,
@@ -1259,7 +1329,7 @@ export async function importPhotosFromFacebook(options?: {
 
 /**
  * Lazy, idempotent auto-import triggered on GET /api/gallery or GET /api/carousel
- * when Blob storage is configured and no Facebook-sourced photos exist yet.
+ * when Blob storage is configured and no Facebook-sourced photos exist yet (or fallback URLs await Blob upgrade on a new version).
  * Cooldown (10 min) automatically resets whenever FACEBOOK_IMPORT_VERSION bumps.
  */
 export async function maybeAutoImportFacebookPhotos(): Promise<FacebookImportResult | null> {
@@ -1272,10 +1342,10 @@ export async function maybeAutoImportFacebookPhotos(): Promise<FacebookImportRes
 
       const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
       const list = Array.isArray(gallery) ? gallery : [];
-      if (list.some((item) => item.source === FACEBOOK_SOURCE)) {
-        lastAutoAttemptMemoryMs = getNow();
-        return null;
-      }
+      const hasFbItems = list.some((item) => item.source === FACEBOOK_SOURCE);
+      const hasFbcdnFallbacks = list.some(
+        (item) => item.source === FACEBOOK_SOURCE && isFbcdnFallbackUrl(item.imageUrl)
+      );
 
       const meta = await readCollection<FacebookImportMeta>(FACEBOOK_META_FILENAME, {
         importVersion: 0,
@@ -1288,6 +1358,11 @@ export async function maybeAutoImportFacebookPhotos(): Promise<FacebookImportRes
       });
 
       const sameVersion = meta?.importVersion === FACEBOOK_IMPORT_VERSION;
+      if (hasFbItems && (sameVersion || !hasFbcdnFallbacks)) {
+        lastAutoAttemptMemoryMs = getNow();
+        return null;
+      }
+
       const nowMs = getNow();
 
       if (sameVersion) {

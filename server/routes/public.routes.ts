@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import crypto from 'node:crypto';
-import { readCollection, writeCollection } from '../dataStore.js';
+import { readCollection, writeCollection, readUploadedBlob } from '../dataStore.js';
 import {
   cleanupStockMediaIfNeeded,
   isUnsplashStockUrl,
@@ -159,6 +159,25 @@ router.get(
     const list = cleaned.length > 0 ? cleaned : DEFAULT_CAROUSEL;
     const activeSlides = sortByOrder(list.filter((s) => s.status !== 'hidden'));
     return res.json({ success: true, data: activeSlides });
+  })
+);
+
+// GET /api/media/blob/:folder/:filename (serves private uploaded images safely)
+router.get(
+  '/media/blob/:folder/:filename',
+  asyncHandler(async (req: Request, res: Response) => {
+    const folder = String(req.params.folder || '');
+    const filename = String(req.params.filename || '');
+    const result = await readUploadedBlob(folder, filename);
+    if (result.ok === false) {
+      return res.status(result.status).json({ success: false, message: 'Media not found.' });
+    }
+
+    const buffer = Buffer.from(await new Response(result.stream).arrayBuffer());
+    res.set('Content-Type', result.contentType);
+    res.set('Cache-Control', 'public, max-age=2592000, stale-while-revalidate=86400');
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.send(buffer);
   })
 );
 
