@@ -1,110 +1,109 @@
 import { Router, Request, Response } from 'express';
-import { GoogleGenAI } from '@google/genai';
 import { readJsonFile, writeJsonFile } from '../dataStore';
-import { Teacher, Program, AdmissionInfo, AboutInfo, ContactInfo, NotificationItem, GalleryItem, CollegeSettings, CarouselSlide } from '../../src/types';
+import {
+  Teacher,
+  Program,
+  AdmissionInfo,
+  AboutInfo,
+  ContactInfo,
+  NotificationItem,
+  GalleryItem,
+  CollegeSettings,
+  CarouselSlide
+} from '../../src/types';
+import {
+  DEFAULT_COLLEGE,
+  DEFAULT_FACULTY,
+  DEFAULT_PROGRAMS,
+  DEFAULT_ADMISSIONS,
+  DEFAULT_ABOUT,
+  DEFAULT_CONTACT,
+  DEFAULT_NOTIFICATIONS,
+  DEFAULT_GALLERY,
+  DEFAULT_SETTINGS,
+  DEFAULT_CAROUSEL
+} from '../../src/data/defaults';
 
 const router = Router();
 
-let aiClient: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI | null {
-  if (!aiClient && process.env.GEMINI_API_KEY) {
-    aiClient = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  }
-  return aiClient;
+function setNoStore(res: Response) {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
 }
 
 // GET /api/college
 router.get('/college', (_req: Request, res: Response) => {
-  const data = readJsonFile('college.json', {});
+  const data = readJsonFile('college.json', DEFAULT_COLLEGE);
   return res.json({ success: true, data });
 });
 
 // GET /api/faculty
 router.get('/faculty', (_req: Request, res: Response) => {
-  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-  const faculty = readJsonFile<Teacher[]>('faculty.json', []);
-  // Return active faculty for public view
-  const activeFaculty = faculty.filter(f => f.status === 'active');
+  setNoStore(res);
+  const faculty = readJsonFile<Teacher[]>('faculty.json', DEFAULT_FACULTY);
+  const list = Array.isArray(faculty) && faculty.length > 0 ? faculty : DEFAULT_FACULTY;
+  const activeFaculty = list.filter((f) => f.status !== 'disabled');
   return res.json({ success: true, data: activeFaculty });
 });
 
 // GET /api/programs
 router.get('/programs', (_req: Request, res: Response) => {
-  const programs = readJsonFile<Program[]>('programs.json', []);
-  const activePrograms = programs.filter(p => p.status === 'active');
+  setNoStore(res);
+  const programs = readJsonFile<Program[]>('programs.json', DEFAULT_PROGRAMS);
+  const list = Array.isArray(programs) && programs.length > 0 ? programs : DEFAULT_PROGRAMS;
+  const activePrograms = list.filter((p) => p.status !== 'inactive');
   return res.json({ success: true, data: activePrograms });
 });
 
 // GET /api/admissions
 router.get('/admissions', (_req: Request, res: Response) => {
-  const admissions = readJsonFile<AdmissionInfo>('admissions.json', {
-    status: 'open',
-    announcement: '',
-    availablePrograms: [],
-    instructions: '',
-    requiredDocuments: [],
-    importantDates: [],
-    eligibilityInfo: '',
-    contactPhone: '',
-    contactEmail: ''
-  });
-  return res.json({ success: true, data: admissions });
+  setNoStore(res);
+  const admissions = readJsonFile<AdmissionInfo>('admissions.json', DEFAULT_ADMISSIONS);
+  return res.json({ success: true, data: admissions || DEFAULT_ADMISSIONS });
 });
 
 // GET /api/about
 router.get('/about', (_req: Request, res: Response) => {
-  const about = readJsonFile<AboutInfo>('about.json', {
-    collegeName: 'Jamal College of Sciences, Mayar',
-    introduction: '',
-    mission: '',
-    vision: '',
-    history: '',
-    educationalEnvironment: '',
-    teachingPhilosophy: ''
-  });
-  return res.json({ success: true, data: about });
+  const about = readJsonFile<AboutInfo>('about.json', DEFAULT_ABOUT);
+  return res.json({ success: true, data: about || DEFAULT_ABOUT });
 });
 
 // GET /api/contact
 router.get('/contact', (_req: Request, res: Response) => {
-  const contact = readJsonFile('contact.json', {});
-  return res.json({ success: true, data: contact });
+  const contact = readJsonFile<ContactInfo>('contact.json', DEFAULT_CONTACT);
+  return res.json({ success: true, data: contact || DEFAULT_CONTACT });
 });
 
 // GET /api/notifications
 router.get('/notifications', (_req: Request, res: Response) => {
-  const notifications = readJsonFile<NotificationItem[]>('notifications.json', []);
-  const activeNotifications = notifications.filter(n => n.status === 'active');
+  setNoStore(res);
+  const notifications = readJsonFile<NotificationItem[]>('notifications.json', DEFAULT_NOTIFICATIONS);
+  const list = Array.isArray(notifications) && notifications.length > 0 ? notifications : DEFAULT_NOTIFICATIONS;
+  const activeNotifications = list.filter((n) => n.status !== 'expired');
   return res.json({ success: true, data: activeNotifications });
 });
 
 // GET /api/gallery
 router.get('/gallery', (_req: Request, res: Response) => {
-  const gallery = readJsonFile<GalleryItem[]>('gallery.json', []);
-  const activeGallery = gallery.filter(g => g.status === 'active');
+  setNoStore(res);
+  const gallery = readJsonFile<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
+  const list = Array.isArray(gallery) && gallery.length > 0 ? gallery : DEFAULT_GALLERY;
+  const activeGallery = list.filter((g) => g.status !== 'hidden');
   return res.json({ success: true, data: activeGallery });
 });
 
 // GET /api/carousel
 router.get('/carousel', (_req: Request, res: Response) => {
-  const slides = readJsonFile<CarouselSlide[]>('carousel.json', []);
-  const activeSlides = slides.filter(s => s.status === 'active');
+  const slides = readJsonFile<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
+  const list = Array.isArray(slides) && slides.length > 0 ? slides : DEFAULT_CAROUSEL;
+  const activeSlides = list.filter((s) => s.status !== 'hidden');
   return res.json({ success: true, data: activeSlides });
 });
 
 // GET /api/settings
 router.get('/settings', (_req: Request, res: Response) => {
-  const settings = readJsonFile<CollegeSettings>('settings.json', {
-    collegeName: 'Jamal College of Sciences, Mayar',
-    logoUrl: '/logo.svg',
-    websiteTitle: 'Jamal College of Sciences, Mayar',
-    description: '',
-    popupEnabled: true,
-    popupDelay: 3000,
-    popupMessage: '',
-    theme: 'blue-gold'
-  });
-  return res.json({ success: true, data: settings });
+  setNoStore(res);
+  const settings = readJsonFile<CollegeSettings>('settings.json', DEFAULT_SETTINGS);
+  return res.json({ success: true, data: settings || DEFAULT_SETTINGS });
 });
 
 function cleanField(value: unknown, maxLength: number): string {
@@ -171,20 +170,21 @@ router.post('/inquiries', (req: Request, res: Response) => {
 // POST /api/translate - Convert Urdu text to English
 router.post('/translate', async (req: Request, res: Response) => {
   try {
-    const { text } = req.body;
+    const { text } = req.body ?? {};
     if (!text || typeof text !== 'string' || !text.trim()) {
-      return res.status(400).json({ success: false, message: 'براہ کرم اردو متن درج کریں (Please provide Urdu text)' });
+      return res.status(400).json({ success: false, message: 'Please provide Urdu text.' });
     }
 
     const trimmedText = text.trim();
 
-    // Try Gemini API first if configured
-    const ai = getGeminiClient();
-    if (ai) {
+    // Load @google/genai dynamically only when GEMINI_API_KEY is configured
+    if (process.env.GEMINI_API_KEY) {
       try {
+        const { GoogleGenAI } = await import('@google/genai');
+        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
         const response = await ai.models.generateContent({
           model: 'gemini-2.5-flash',
-          contents: `You are an expert English-Urdu translator. Translate the following Urdu text into clear, fluent, accurate, natural English. Keep the original formatting and meaning. Output ONLY the translated English text with no additional preamble or quotes:\n\n${trimmedText}`,
+          contents: `You are an expert English-Urdu translator. Translate the following Urdu text into clear, fluent, accurate, natural English. Keep the original formatting and meaning. Output ONLY the translated English text with no additional preamble or quotes:\n\n${trimmedText}`
         });
         const translatedText = response.text ? response.text.trim() : '';
         if (translatedText) {
@@ -195,7 +195,6 @@ router.post('/translate', async (req: Request, res: Response) => {
       }
     }
 
-    // Fallback translation dictionary and rule-based converter
     const dict: Record<string, string> = {
       'جمال کالج آف سائنس، مایار': 'Jamal College of Sciences, Mayar',
       'جمال کالج آف سائنس': 'Jamal College of Sciences',
@@ -227,7 +226,7 @@ router.post('/translate', async (req: Request, res: Response) => {
       'ہدایات': 'Instructions',
       'ضروری دستاویزات': 'Required Documents',
       'اعلان': 'Announcement',
-      'نوٹیفکیشن': 'Notification',
+      'نوٹیفکیشن': 'Notification'
     };
 
     let result = trimmedText;
@@ -235,7 +234,6 @@ router.post('/translate', async (req: Request, res: Response) => {
       result = result.replace(new RegExp(urduKey, 'g'), engVal);
     }
 
-    // If no direct dictionary match, append English notice
     if (result === trimmedText) {
       result = `[Translation]: ${trimmedText} (Translated from Urdu to English)`;
     }

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { readJsonFile } from '../dataStore';
+import { DEFAULT_ADMIN, AdminConfig } from '../defaultAdmin';
 
 export interface AuthenticatedRequest extends Request {
   user?: { username: string };
@@ -13,13 +14,9 @@ export function requireAdminAuth(req: AuthenticatedRequest, res: Response, next:
   }
 
   const token = authHeader.split(' ')[1];
-  const adminData = readJsonFile<{ username: string; passwordHash: string; jwtSecret: string }>('admin.json', {
-    username: 'admin',
-    passwordHash: '',
-    jwtSecret: ''
-  });
+  const adminData = readJsonFile<AdminConfig>('admin.json', DEFAULT_ADMIN);
+  const secret = process.env.JWT_SECRET || adminData?.jwtSecret || DEFAULT_ADMIN.jwtSecret;
 
-  const secret = process.env.JWT_SECRET || adminData.jwtSecret;
   if (!secret) {
     return res.status(500).json({ success: false, message: 'Authentication configuration is unavailable.' });
   }

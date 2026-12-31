@@ -41,6 +41,18 @@ import { ContactPage } from './pages/ContactPage';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { AdminDashboard } from './pages/AdminDashboard';
 
+import {
+  DEFAULT_FACULTY,
+  DEFAULT_PROGRAMS,
+  DEFAULT_ADMISSIONS,
+  DEFAULT_ABOUT,
+  DEFAULT_CONTACT,
+  DEFAULT_NOTIFICATIONS,
+  DEFAULT_GALLERY,
+  DEFAULT_CAROUSEL,
+  DEFAULT_SETTINGS
+} from './data/defaults';
+
 const TAB_TO_PATH: Record<string, string> = {
   home: '/',
   about: '/about',
@@ -88,20 +100,20 @@ export default function App() {
   });
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(false);
 
-  // Dynamic College Data State
-  const [teachers, setTeachers] = useState<Teacher[]>([]);
-  const [programs, setPrograms] = useState<Program[]>([]);
-  const [admissions, setAdmissions] = useState<AdmissionInfo | null>(null);
-  const [about, setAbout] = useState<AboutInfo | null>(null);
-  const [contact, setContact] = useState<ContactInfo | null>(null);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [gallery, setGallery] = useState<GalleryItem[]>([]);
-  const [carousel, setCarousel] = useState<CarouselSlide[]>([]);
-  const [settings, setSettings] = useState<CollegeSettings | null>(null);
+  // Dynamic College Data State (seeded with bundled defaults so pages never appear empty)
+  const [teachers, setTeachers] = useState<Teacher[]>(DEFAULT_FACULTY);
+  const [programs, setPrograms] = useState<Program[]>(DEFAULT_PROGRAMS);
+  const [admissions, setAdmissions] = useState<AdmissionInfo | null>(DEFAULT_ADMISSIONS);
+  const [about, setAbout] = useState<AboutInfo | null>(DEFAULT_ABOUT);
+  const [contact, setContact] = useState<ContactInfo | null>(DEFAULT_CONTACT);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(DEFAULT_NOTIFICATIONS);
+  const [gallery, setGallery] = useState<GalleryItem[]>(DEFAULT_GALLERY);
+  const [carousel, setCarousel] = useState<CarouselSlide[]>(DEFAULT_CAROUSEL);
+  const [settings, setSettings] = useState<CollegeSettings | null>(DEFAULT_SETTINGS);
 
   // Global Selected Teacher Modal
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(false);
 
   const navigateTo = useCallback((tab: string, replace = false) => {
     setActiveTabState(tab);
@@ -117,7 +129,7 @@ export default function App() {
     }
   }, []);
 
-  // Load public data from REST API
+  // Load public data from REST API (helpers fall back to bundled defaults on error/empty)
   const loadPublicData = useCallback(async () => {
     try {
       const [facData, progData, admData, abtData, conData, notData, galData, carData, setData] = await Promise.all([
@@ -141,8 +153,8 @@ export default function App() {
       setGallery(galData);
       setCarousel(carData);
       setSettings(setData);
-    } catch (err) {
-      console.error('Error fetching public college data:', err);
+    } catch {
+      // Keep bundled default state
     } finally {
       setLoading(false);
     }

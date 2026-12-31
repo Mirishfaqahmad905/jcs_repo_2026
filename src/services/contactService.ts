@@ -1,4 +1,5 @@
 import { ContactInfo } from '../types';
+import { DEFAULT_CONTACT } from '../data/defaults';
 
 const API_BASE = '/api';
 
@@ -9,10 +10,9 @@ export async function getContactInfo(): Promise<ContactInfo | null> {
   try {
     const res = await fetch(`${API_BASE}/contact`);
     const json = await res.json();
-    return json.success ? json.data : null;
-  } catch (err) {
-    console.error('[ContactService] Error fetching contact info:', err);
-    return null;
+    return res.ok && json?.success && json.data ? json.data : DEFAULT_CONTACT;
+  } catch {
+    return DEFAULT_CONTACT;
   }
 }
 

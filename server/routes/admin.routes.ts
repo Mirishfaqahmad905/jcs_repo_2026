@@ -2,14 +2,9 @@ import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { readJsonFile, writeJsonFile } from '../dataStore';
+import { DEFAULT_ADMIN, AdminConfig } from '../defaultAdmin';
 import { requireAdminAuth, AuthenticatedRequest } from '../middleware/auth.middleware';
 import { Teacher, Program, AdmissionInfo, AboutInfo, ContactInfo, NotificationItem, GalleryItem, CollegeSettings, CarouselSlide } from '../../src/types';
-
-interface AdminJson {
-  username: string;
-  passwordHash: string;
-  jwtSecret: string;
-}
 
 const router = Router();
 
@@ -22,7 +17,7 @@ router.use(requireAdminAuth);
 
 // POST /api/admin/change-password
 router.post('/change-password', async (req: AuthenticatedRequest, res: Response) => {
-  const { currentPassword, newPassword, confirmPassword } = req.body;
+  const { currentPassword, newPassword, confirmPassword } = req.body ?? {};
 
   if (!currentPassword || !newPassword || !confirmPassword) {
     return res.status(400).json({ success: false, message: 'تمام فیلڈز پر کرنا لازمی ہے۔ (All password fields required)' });
@@ -36,19 +31,15 @@ router.post('/change-password', async (req: AuthenticatedRequest, res: Response)
     return res.status(400).json({ success: false, message: 'نیا پاس ورڈ کم از کم 4 حروف پر مشتمل ہونا چاہیے۔ (Minimum 4 characters required)' });
   }
 
-  const adminData = readJsonFile<AdminJson>('admin.json', {
-    username: 'admin',
-    passwordHash: '',
-    jwtSecret: ''
-  });
-
-  const secret = process.env.JWT_SECRET || adminData.jwtSecret;
-  if (!secret) {
+  const adminData = readJsonFile<AdminConfig>('admin.json', DEFAULT_ADMIN);
+  const passwordHash = process.env.ADMIN_PASSWORD_HASH || adminData?.passwordHash || DEFAULT_ADMIN.passwordHash;
+  const secret = process.env.JWT_SECRET || adminData?.jwtSecret || DEFAULT_ADMIN.jwtSecret;
+  if (!secret || !passwordHash) {
     return res.status(500).json({ success: false, message: 'Authentication configuration is unavailable.' });
   }
 
   // Verify current password
-  const isCurrentMatch = await bcrypt.compare(currentPassword, adminData.passwordHash);
+  const isCurrentMatch = await bcrypt.compare(currentPassword, passwordHash);
   if (!isCurrentMatch) {
     return res.status(400).json({ success: false, message: 'Current password is incorrect.' });
   }
@@ -56,10 +47,10 @@ router.post('/change-password', async (req: AuthenticatedRequest, res: Response)
   // Hash new password
   const newHash = await bcrypt.hash(newPassword, 10);
 
-  const updatedAdminData: AdminJson = {
-    username: adminData.username,
+  const updatedAdminData: AdminConfig = {
+    username: adminData?.username || DEFAULT_ADMIN.username,
     passwordHash: newHash,
-    jwtSecret: adminData.jwtSecret
+    jwtSecret: secret
   };
 
   const saved = writeJsonFile('admin.json', updatedAdminData);

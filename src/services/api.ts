@@ -10,109 +10,161 @@ import {
   CarouselSlide,
   InquiryItem
 } from '../types';
+import {
+  DEFAULT_COLLEGE,
+  DEFAULT_FACULTY,
+  DEFAULT_PROGRAMS,
+  DEFAULT_ADMISSIONS,
+  DEFAULT_ABOUT,
+  DEFAULT_CONTACT,
+  DEFAULT_NOTIFICATIONS,
+  DEFAULT_GALLERY,
+  DEFAULT_SETTINGS,
+  DEFAULT_CAROUSEL
+} from '../data/defaults';
 
 const API_BASE = '/api';
 
 function getAuthHeader(): Record<string, string> {
-  const token = localStorage.getItem('jcs_admin_token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  try {
+    const token = localStorage.getItem('jcs_admin_token');
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+async function safeJson(res: Response): Promise<any | null> {
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function nonEmptyArray<T>(value: unknown, fallback: T[]): T[] {
+  return Array.isArray(value) && value.length > 0 ? (value as T[]) : fallback;
 }
 
 /* ==========================================================================
-   PUBLIC API SERVICES
+   PUBLIC API SERVICES (with bundled default fallbacks so UI is never empty)
    ========================================================================== */
 
 export async function fetchCollegeInfo() {
-  const res = await fetch(`${API_BASE}/college`);
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/college`);
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data && Object.keys(json.data).length > 0) {
+      return json;
+    }
+  } catch {
+    // Fallback below
+  }
+  return { success: true, data: DEFAULT_COLLEGE };
 }
 
 export async function fetchFaculty(): Promise<Teacher[]> {
   try {
-    const res = await fetch(`${API_BASE}/faculty`);
-    const json = await res.json();
-    return json.success ? json.data : [];
-  } catch (err) {
-    console.error('Failed to fetch faculty:', err);
-    return [];
+    const res = await fetch(`${API_BASE}/faculty`, { cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) {
+      return nonEmptyArray<Teacher>(json.data, DEFAULT_FACULTY);
+    }
+  } catch {
+    // Fallback below
   }
+  return DEFAULT_FACULTY;
 }
 
 export async function fetchPrograms(): Promise<Program[]> {
   try {
-    const res = await fetch(`${API_BASE}/programs`);
-    const json = await res.json();
-    return json.success ? json.data : [];
-  } catch (err) {
-    console.error('Failed to fetch programs:', err);
-    return [];
+    const res = await fetch(`${API_BASE}/programs`, { cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) {
+      return nonEmptyArray<Program>(json.data, DEFAULT_PROGRAMS);
+    }
+  } catch {
+    // Fallback below
   }
+  return DEFAULT_PROGRAMS;
 }
 
-export async function fetchAdmissions(): Promise<AdmissionInfo | null> {
+export async function fetchAdmissions(): Promise<AdmissionInfo> {
   try {
-    const res = await fetch(`${API_BASE}/admissions`);
-    const json = await res.json();
-    return json.success ? json.data : null;
-  } catch (err) {
-    console.error('Failed to fetch admissions:', err);
-    return null;
+    const res = await fetch(`${API_BASE}/admissions`, { cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) {
+      return json.data as AdmissionInfo;
+    }
+  } catch {
+    // Fallback below
   }
+  return DEFAULT_ADMISSIONS;
 }
 
-export async function fetchAbout(): Promise<AboutInfo | null> {
+export async function fetchAbout(): Promise<AboutInfo> {
   try {
     const res = await fetch(`${API_BASE}/about`);
-    const json = await res.json();
-    return json.success ? json.data : null;
-  } catch (err) {
-    console.error('Failed to fetch about info:', err);
-    return null;
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data && json.data.introduction) {
+      return json.data as AboutInfo;
+    }
+  } catch {
+    // Fallback below
   }
+  return DEFAULT_ABOUT;
 }
 
-export async function fetchContact(): Promise<ContactInfo | null> {
+export async function fetchContact(): Promise<ContactInfo> {
   try {
     const res = await fetch(`${API_BASE}/contact`);
-    const json = await res.json();
-    return json.success ? json.data : null;
-  } catch (err) {
-    console.error('Failed to fetch contact info:', err);
-    return null;
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data && Object.keys(json.data).length > 0) {
+      return json.data as ContactInfo;
+    }
+  } catch {
+    // Fallback below
   }
+  return DEFAULT_CONTACT;
 }
 
 export async function fetchNotifications(): Promise<NotificationItem[]> {
   try {
-    const res = await fetch(`${API_BASE}/notifications`);
-    const json = await res.json();
-    return json.success ? json.data : [];
-  } catch (err) {
-    console.error('Failed to fetch notifications:', err);
-    return [];
+    const res = await fetch(`${API_BASE}/notifications`, { cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) {
+      return nonEmptyArray<NotificationItem>(json.data, DEFAULT_NOTIFICATIONS);
+    }
+  } catch {
+    // Fallback below
   }
+  return DEFAULT_NOTIFICATIONS;
 }
 
 export async function fetchGallery(): Promise<GalleryItem[]> {
   try {
-    const res = await fetch(`${API_BASE}/gallery`);
-    const json = await res.json();
-    return json.success ? json.data : [];
-  } catch (err) {
-    console.error('Failed to fetch gallery:', err);
-    return [];
+    const res = await fetch(`${API_BASE}/gallery`, { cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) {
+      return nonEmptyArray<GalleryItem>(json.data, DEFAULT_GALLERY);
+    }
+  } catch {
+    // Fallback below
   }
+  return DEFAULT_GALLERY;
 }
 
-export async function fetchSettings(): Promise<CollegeSettings | null> {
+export async function fetchSettings(): Promise<CollegeSettings> {
   try {
-    const res = await fetch(`${API_BASE}/settings`);
-    const json = await res.json();
-    return json.success ? json.data : null;
-  } catch (err) {
-    console.error('Failed to fetch settings:', err);
-    return null;
+    const res = await fetch(`${API_BASE}/settings`, { cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) {
+      return json.data as CollegeSettings;
+    }
+  } catch {
+    // Fallback below
   }
+  return DEFAULT_SETTINGS;
 }
 
 /* ==========================================================================
@@ -120,21 +172,33 @@ export async function fetchSettings(): Promise<CollegeSettings | null> {
    ========================================================================== */
 
 export async function loginAdmin(username: string, password: string) {
-  const res = await fetch(`${API_BASE}/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password })
-  });
-  const json = await res.json();
-  if (json.success && json.token) {
-    localStorage.setItem('jcs_admin_token', json.token);
-    localStorage.setItem('jcs_admin_user', json.user.username);
+  try {
+    const res = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const json = await safeJson(res);
+    if (!json) {
+      return { success: false, message: 'Server returned an unexpected response. Please try again.' };
+    }
+    if (json.success && json.token) {
+      localStorage.setItem('jcs_admin_token', json.token);
+      localStorage.setItem('jcs_admin_user', json.user?.username || username);
+    }
+    return json;
+  } catch {
+    return { success: false, message: 'Could not connect to the server. Please try again.' };
   }
-  return json;
 }
 
 export async function checkAdminSession() {
-  const token = localStorage.getItem('jcs_admin_token');
+  let token: string | null = null;
+  try {
+    token = localStorage.getItem('jcs_admin_token');
+  } catch {
+    return { success: false };
+  }
   if (!token) return { success: false };
 
   try {
@@ -145,7 +209,7 @@ export async function checkAdminSession() {
       logoutAdmin();
       return { success: false };
     }
-    const json = await res.json();
+    const json = await safeJson(res);
     if (!json?.success) {
       logoutAdmin();
       return { success: false };
@@ -157,224 +221,339 @@ export async function checkAdminSession() {
 }
 
 export function logoutAdmin() {
-  localStorage.removeItem('jcs_admin_token');
-  localStorage.removeItem('jcs_admin_user');
+  try {
+    localStorage.removeItem('jcs_admin_token');
+    localStorage.removeItem('jcs_admin_user');
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export async function changeAdminPassword(currentPassword: string, newPassword: string, confirmPassword: string) {
-  const res = await fetch(`${API_BASE}/admin/change-password`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...getAuthHeader()
-    },
-    body: JSON.stringify({ currentPassword, newPassword, confirmPassword })
-  });
-  const json = await res.json();
-  if (json.success && json.token) {
-    localStorage.setItem('jcs_admin_token', json.token);
+  try {
+    const res = await fetch(`${API_BASE}/admin/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeader()
+      },
+      body: JSON.stringify({ currentPassword, newPassword, confirmPassword })
+    });
+    const json = await safeJson(res);
+    if (!json) {
+      return { success: false, message: 'Server returned an unexpected response.' };
+    }
+    if (json.success && json.token) {
+      localStorage.setItem('jcs_admin_token', json.token);
+    }
+    return json;
+  } catch {
+    return { success: false, message: 'Could not connect to the server.' };
   }
-  return json;
 }
 
 /* ==========================================================================
-   ADMIN PROTECTED CRUD SERVICES
+   ADMIN PROTECTED CRUD SERVICES (API-first with graceful fallbacks)
    ========================================================================== */
 
 // Faculty
 export async function adminGetFaculty(): Promise<Teacher[]> {
-  const res = await fetch(`${API_BASE}/admin/faculty`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : [];
+  try {
+    const res = await fetch(`${API_BASE}/admin/faculty`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) return nonEmptyArray<Teacher>(json.data, DEFAULT_FACULTY);
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_FACULTY;
 }
 
 export async function adminAddTeacher(teacherData: Partial<Teacher>) {
-  const res = await fetch(`${API_BASE}/admin/faculty`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(teacherData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/faculty`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(teacherData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to save faculty member.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminUpdateTeacher(id: string, teacherData: Partial<Teacher>) {
-  const res = await fetch(`${API_BASE}/admin/faculty/${id}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(teacherData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/faculty/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(teacherData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update faculty member.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminDeleteTeacher(id: string) {
-  const res = await fetch(`${API_BASE}/admin/faculty/${id}`, {
-    method: 'DELETE',
-    headers: getAuthHeader()
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/faculty/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeader()
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete faculty member.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 // Programs
 export async function adminGetPrograms(): Promise<Program[]> {
-  const res = await fetch(`${API_BASE}/admin/programs`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : [];
+  try {
+    const res = await fetch(`${API_BASE}/admin/programs`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) return nonEmptyArray<Program>(json.data, DEFAULT_PROGRAMS);
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_PROGRAMS;
 }
 
 export async function adminAddProgram(programData: Partial<Program>) {
-  const res = await fetch(`${API_BASE}/admin/programs`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(programData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/programs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(programData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to add program.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminUpdateProgram(id: string, programData: Partial<Program>) {
-  const res = await fetch(`${API_BASE}/admin/programs/${id}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(programData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/programs/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(programData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update program.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminDeleteProgram(id: string) {
-  const res = await fetch(`${API_BASE}/admin/programs/${id}`, {
-    method: 'DELETE',
-    headers: getAuthHeader()
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/programs/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeader()
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete program.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 // Admissions
-export async function adminGetAdmissions(): Promise<AdmissionInfo | null> {
-  const res = await fetch(`${API_BASE}/admin/admissions`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : null;
+export async function adminGetAdmissions(): Promise<AdmissionInfo> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/admissions`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) return json.data as AdmissionInfo;
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_ADMISSIONS;
 }
 
 export async function adminUpdateAdmissions(admissionsData: Partial<AdmissionInfo>) {
-  const res = await fetch(`${API_BASE}/admin/admissions`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(admissionsData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/admissions`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(admissionsData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update admissions.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 // About
-export async function adminGetAbout(): Promise<AboutInfo | null> {
-  const res = await fetch(`${API_BASE}/admin/about`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : null;
+export async function adminGetAbout(): Promise<AboutInfo> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/about`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) return json.data as AboutInfo;
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_ABOUT;
 }
 
 export async function adminUpdateAbout(aboutData: Partial<AboutInfo>) {
-  const res = await fetch(`${API_BASE}/admin/about`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(aboutData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/about`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(aboutData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update about info.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 // Contact
-export async function adminGetContact(): Promise<ContactInfo | null> {
-  const res = await fetch(`${API_BASE}/admin/contact`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : null;
+export async function adminGetContact(): Promise<ContactInfo> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/contact`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) return json.data as ContactInfo;
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_CONTACT;
 }
 
 export async function adminUpdateContact(contactData: Partial<ContactInfo>) {
-  const res = await fetch(`${API_BASE}/admin/contact`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(contactData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/contact`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(contactData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update contact info.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 // Notifications
 export async function adminGetNotifications(): Promise<NotificationItem[]> {
-  const res = await fetch(`${API_BASE}/admin/notifications`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : [];
+  try {
+    const res = await fetch(`${API_BASE}/admin/notifications`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) return nonEmptyArray<NotificationItem>(json.data, DEFAULT_NOTIFICATIONS);
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_NOTIFICATIONS;
 }
 
 export async function adminAddNotification(notificationData: Partial<NotificationItem>) {
-  const res = await fetch(`${API_BASE}/admin/notifications`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(notificationData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/notifications`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(notificationData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to add notice.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminUpdateNotification(id: string, notificationData: Partial<NotificationItem>) {
-  const res = await fetch(`${API_BASE}/admin/notifications/${id}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(notificationData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/notifications/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(notificationData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update notice.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminDeleteNotification(id: string) {
-  const res = await fetch(`${API_BASE}/admin/notifications/${id}`, {
-    method: 'DELETE',
-    headers: getAuthHeader()
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/notifications/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeader()
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete notice.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 // Gallery
 export async function adminGetGallery(): Promise<GalleryItem[]> {
-  const res = await fetch(`${API_BASE}/admin/gallery`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : [];
+  try {
+    const res = await fetch(`${API_BASE}/admin/gallery`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) return nonEmptyArray<GalleryItem>(json.data, DEFAULT_GALLERY);
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_GALLERY;
 }
 
 export async function adminAddGalleryItem(galleryData: Partial<GalleryItem>) {
-  const res = await fetch(`${API_BASE}/admin/gallery`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(galleryData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/gallery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(galleryData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to add gallery item.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminUpdateGalleryItem(id: string, galleryData: Partial<GalleryItem>) {
-  const res = await fetch(`${API_BASE}/admin/gallery/${id}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(galleryData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/gallery/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(galleryData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update gallery item.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminDeleteGalleryItem(id: string) {
-  const res = await fetch(`${API_BASE}/admin/gallery/${id}`, {
-    method: 'DELETE',
-    headers: getAuthHeader()
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/gallery/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeader()
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete gallery item.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 // Settings
-export async function adminGetSettings(): Promise<CollegeSettings | null> {
-  const res = await fetch(`${API_BASE}/admin/settings`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : null;
+export async function adminGetSettings(): Promise<CollegeSettings> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/settings`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && json.data) return json.data as CollegeSettings;
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_SETTINGS;
 }
 
 export async function adminUpdateSettings(settingsData: Partial<CollegeSettings>) {
-  const res = await fetch(`${API_BASE}/admin/settings`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(settingsData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(settingsData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to save settings.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 /* ==========================================================================
@@ -384,43 +563,63 @@ export async function adminUpdateSettings(settingsData: Partial<CollegeSettings>
 export async function fetchCarousel(): Promise<CarouselSlide[]> {
   try {
     const res = await fetch(`${API_BASE}/carousel`);
-    const json = await res.json();
-    return json.success ? json.data : [];
+    const json = await safeJson(res);
+    if (res.ok && json?.success) {
+      return nonEmptyArray<CarouselSlide>(json.data, DEFAULT_CAROUSEL);
+    }
   } catch {
-    return [];
+    // Fallback below
   }
+  return DEFAULT_CAROUSEL;
 }
 
 export async function adminGetCarousel(): Promise<CarouselSlide[]> {
-  const res = await fetch(`${API_BASE}/admin/carousel`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : [];
+  try {
+    const res = await fetch(`${API_BASE}/admin/carousel`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success) return nonEmptyArray<CarouselSlide>(json.data, DEFAULT_CAROUSEL);
+  } catch {
+    // Fallback below
+  }
+  return DEFAULT_CAROUSEL;
 }
 
 export async function adminAddCarouselSlide(slideData: Partial<CarouselSlide>) {
-  const res = await fetch(`${API_BASE}/admin/carousel`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(slideData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/carousel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(slideData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to add slide.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminUpdateCarouselSlide(id: string, slideData: Partial<CarouselSlide>) {
-  const res = await fetch(`${API_BASE}/admin/carousel/${id}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-    body: JSON.stringify(slideData)
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/carousel/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(slideData)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update slide.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function adminDeleteCarouselSlide(id: string) {
-  const res = await fetch(`${API_BASE}/admin/carousel/${id}`, {
-    method: 'DELETE',
-    headers: getAuthHeader()
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/carousel/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeader()
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete slide.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
 export async function submitInquiry(payload: {
@@ -438,10 +637,13 @@ export async function submitInquiry(payload: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const json = await res.json();
-    return json;
-  } catch (err) {
-    console.error('Failed to submit inquiry:', err);
+    const json = await safeJson(res);
+    if (json) return json;
+    return {
+      success: false,
+      message: 'Unable to submit right now. Please contact the college office directly.'
+    };
+  } catch {
     return {
       success: false,
       message: 'Unable to reach the server. Please try again or contact the college by phone.'
@@ -450,35 +652,43 @@ export async function submitInquiry(payload: {
 }
 
 export async function adminGetInquiries(): Promise<InquiryItem[]> {
-  const res = await fetch(`${API_BASE}/admin/inquiries`, { headers: getAuthHeader() });
-  const json = await res.json();
-  return json.success ? json.data : [];
+  try {
+    const res = await fetch(`${API_BASE}/admin/inquiries`, { headers: getAuthHeader(), cache: 'no-store' });
+    const json = await safeJson(res);
+    if (res.ok && json?.success && Array.isArray(json.data)) return json.data;
+  } catch {
+    // Fallback below
+  }
+  return [];
 }
 
 export async function adminDeleteInquiry(id: string) {
-  const res = await fetch(`${API_BASE}/admin/inquiries/${id}`, {
-    method: 'DELETE',
-    headers: getAuthHeader()
-  });
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/admin/inquiries/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeader()
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to delete inquiry.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
 }
 
-export async function translateUrduToEnglish(text: string): Promise<{ success: boolean; translatedText?: string; message?: string; engine?: string }> {
+export async function translateUrduToEnglish(
+  text: string
+): Promise<{ success: boolean; translatedText?: string; message?: string; engine?: string }> {
   try {
     const res = await fetch(`${API_BASE}/translate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text })
     });
-    const json = await res.json();
-    return json;
-  } catch (err) {
-    console.error('Failed to call translate API:', err);
+    const json = await safeJson(res);
+    return json ?? { success: false, message: 'Translation returned an unexpected response.' };
+  } catch {
     return {
       success: false,
       message: 'Unable to reach the translation service.'
     };
   }
 }
-
-
