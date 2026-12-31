@@ -90,6 +90,7 @@ import {
 
 import { AnnouncementsManager } from '../components/admin/AnnouncementsManager';
 import { ApplicationsManager } from '../components/admin/ApplicationsManager';
+import { GalleryManager } from '../components/admin/GalleryManager';
 
 import { compressImageFile } from '../utils/imageCompressor';
 
@@ -2010,62 +2011,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onLogout, onView
 
         {/* TAB 8: GALLERY */}
         {activeTab === 'gallery' && (
-          <div className="space-y-6 text-left">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h1 className="text-3xl font-extrabold text-white">Photo Gallery</h1>
-                <p className="text-slate-400 text-xs mt-1">Add, edit, or delete gallery photos.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleOpenGalleryModal()}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-4 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                Add Image
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {gallery.map((g) => (
-                <div key={g.id} className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden space-y-3 p-4 flex flex-col justify-between">
-                  <div className="space-y-3">
-                    <div className="h-44 rounded-xl overflow-hidden bg-slate-950">
-                      <img src={g.imageUrl} alt={g.title} loading="lazy" className="w-full h-full object-cover" />
-                    </div>
-                    <div className="flex items-center justify-between gap-2 text-[10px]">
-                      <span className="bg-slate-800 text-blue-300 font-bold px-2 py-0.5 rounded">{g.category}</span>
-                      <span className={`font-bold px-2 py-0.5 rounded capitalize ${
-                        g.status === 'active' ? 'bg-emerald-950 text-emerald-300' : 'bg-red-950 text-red-300'
-                      }`}>
-                        {g.status}
-                      </span>
-                    </div>
-                    <h4 className="font-bold text-blue-300 text-base">{g.title}</h4>
-                    <p className="text-xs text-slate-400 line-clamp-2">{g.description}</p>
-                  </div>
-                  <div className="flex items-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenGalleryModal(g)}
-                      className="flex-1 bg-blue-900/60 hover:bg-blue-900 text-blue-200 font-bold py-1.5 rounded-lg text-xs inline-flex items-center justify-center gap-1"
-                    >
-                      <Edit className="w-3.5 h-3.5" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteGalleryItem(g.id)}
-                      className="flex-1 bg-red-950 hover:bg-red-900 text-red-300 font-bold py-1.5 rounded-lg text-xs inline-flex items-center justify-center gap-1"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <GalleryManager
+            gallery={gallery}
+            onRefresh={loadAllData}
+            onFeedback={showFeedback}
+          />
         )}
 
         {/* TAB 8.5: CAROUSEL SLIDES MANAGEMENT */}

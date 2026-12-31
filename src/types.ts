@@ -134,6 +134,10 @@ export interface GalleryItem {
   status: 'active' | 'hidden';
   category: string;
   date: string;
+  source?: string;
+  order?: number;
+  facebookPhotoId?: string;
+  addToCarousel?: boolean;
 }
 
 export interface CollegeSettings {
@@ -187,6 +191,9 @@ export interface CarouselSlide {
   badge: string;
   status: 'active' | 'hidden';
   order: number;
+  source?: string;
+  facebookPhotoId?: string;
+  galleryId?: string;
 }
 
 export type InquiryStatus = 'new' | 'read' | 'resolved';

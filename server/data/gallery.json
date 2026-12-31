@@ -1,0 +1,13 @@
+[
+  {
+    "id": "gal-group-001",
+    "title": "Faculty & Students Group Photo",
+    "description": "Students and faculty at Jamal College of Sciences, Mayar.",
+    "imageUrl": "/images/jcs_group_photo.jpg",
+    "status": "active",
+    "category": "Campus",
+    "date": "2026-08-01",
+    "source": "local",
+    "order": 1
+  }
+]

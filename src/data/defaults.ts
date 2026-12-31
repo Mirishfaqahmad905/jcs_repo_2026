@@ -245,31 +245,15 @@ export const DEFAULT_NOTIFICATIONS: NotificationItem[] = [
 
 export const DEFAULT_GALLERY: GalleryItem[] = [
   {
-    id: 'gal-001',
-    title: 'College Science Exhibition & Lab Session',
-    description: 'Students demonstrating physics and chemistry experiments in our modern college laboratory.',
-    imageUrl: 'https://images.unsplash.com/photo-1532094349884-543bc11b234d?auto=format&fit=crop&w=800&q=80',
+    id: 'gal-group-001',
+    title: 'Faculty & Students Group Photo',
+    description: 'Students and faculty at Jamal College of Sciences, Mayar.',
+    imageUrl: '/images/jcs_group_photo.jpg',
     status: 'active',
-    category: 'Labs & Science',
-    date: '2026-05-15'
-  },
-  {
-    id: 'gal-002',
-    title: 'Annual Prize Distribution Ceremony',
-    description: 'Recognizing high-achieving students of BISE Malakand board examinations.',
-    imageUrl: 'https://images.unsplash.com/photo-1523580494863-6f3031224c94?auto=format&fit=crop&w=800&q=80',
-    status: 'active',
-    category: 'Events',
-    date: '2026-04-10'
-  },
-  {
-    id: 'gal-003',
-    title: 'Computer Science IT Workshop',
-    description: 'ICS students working on modern computer software and coding exercises.',
-    imageUrl: 'https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&fit=crop&w=800&q=80',
-    status: 'active',
-    category: 'Computer Lab',
-    date: '2026-03-22'
+    category: 'Campus',
+    date: '2026-08-01',
+    source: 'local',
+    order: 1
   }
 ];
 
@@ -289,22 +273,15 @@ export const DEFAULT_SETTINGS: CollegeSettings = {
 
 export const DEFAULT_CAROUSEL: CarouselSlide[] = [
   {
-    id: 'slide-001',
-    title: 'Jamal College of Sciences, Mayar',
-    subtitle: 'Intermediate programs in Pre-Medical, Pre-Engineering, and Computer Science',
-    imageUrl: '/images/jamal_college_1.jpg',
-    badge: 'Session 2026-2027',
+    id: 'slide-group-001',
+    title: 'Faculty & Students Group Photo',
+    subtitle: 'Jamal College of Sciences, Mayar',
+    imageUrl: '/images/jcs_group_photo.jpg',
+    badge: 'Campus',
     status: 'active',
-    order: 1
-  },
-  {
-    id: 'slide-002',
-    title: 'Campus Community',
-    subtitle: 'Students and faculty at Jamal College of Sciences, Mayar',
-    imageUrl: '/images/jamal_college_2.jpg',
-    badge: 'Campus Life',
-    status: 'active',
-    order: 2
+    order: 1,
+    source: 'local',
+    galleryId: 'gal-group-001'
   }
 ];
 

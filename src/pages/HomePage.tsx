@@ -69,6 +69,62 @@ export const HomePage: React.FC<HomePageProps> = ({
     .map((n) => `${n.title}: ${n.message}`)
     .join('   •   ');
 
+  // Merge active carousel slides first, then remaining active gallery photos (deduplicated)
+  const mergedCarouselSlides = React.useMemo<CarouselSlide[]>(() => {
+    const result: CarouselSlide[] = [];
+    const seenUrls = new Set<string>();
+    const seenFbIds = new Set<string>();
+    const seenGalleryIds = new Set<string>();
+    const seenGroupTitles = new Set<string>();
+
+    const normalizeUrl = (u: string) => u.trim().toLowerCase();
+
+    const activeSlides = [...carousel]
+      .filter((s) => s.status !== 'hidden' && s.imageUrl)
+      .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999));
+
+    for (const slide of activeSlides) {
+      const urlKey = normalizeUrl(slide.imageUrl);
+      seenUrls.add(urlKey);
+      if (slide.facebookPhotoId) seenFbIds.add(slide.facebookPhotoId);
+      if (slide.galleryId) seenGalleryIds.add(slide.galleryId);
+      if (slide.title) seenGroupTitles.add(slide.title.trim().toLowerCase());
+      result.push(slide);
+    }
+
+    const activeGallery = [...gallery]
+      .filter((g) => g.status !== 'hidden' && g.imageUrl)
+      .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999));
+
+    for (const item of activeGallery) {
+      const urlKey = normalizeUrl(item.imageUrl);
+      const titleKey = (item.title || '').trim().toLowerCase();
+      if (seenGalleryIds.has(item.id)) continue;
+      if (item.facebookPhotoId && seenFbIds.has(item.facebookPhotoId)) continue;
+      if (seenUrls.has(urlKey)) continue;
+      // Avoid duplicating the bundled group photo when carousel already holds its base64 copy
+      if (item.id === 'gal-group-001' && seenGroupTitles.has(titleKey)) continue;
+
+      seenUrls.add(urlKey);
+      seenGalleryIds.add(item.id);
+      if (item.facebookPhotoId) seenFbIds.add(item.facebookPhotoId);
+      result.push({
+        id: `gal-slide-${item.id}`,
+        title: item.title,
+        subtitle: item.description || item.title,
+        imageUrl: item.imageUrl,
+        badge: item.source === 'facebook.com/JCSmayar' ? 'From Facebook' : item.category || 'Campus',
+        status: 'active',
+        order: result.length + 1,
+        source: item.source,
+        facebookPhotoId: item.facebookPhotoId,
+        galleryId: item.id
+      });
+    }
+
+    return result;
+  }, [carousel, gallery]);
+
   return (
     <div className="space-y-16 pb-12">
 
@@ -173,8 +229,8 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       </section>
 
-      {/* Campus & Event Carousel */}
-      <CollegeCarousel slides={carousel} />
+      {/* Campus & Event Carousel (all carousel slides + remaining gallery photos) */}
+      <CollegeCarousel slides={mergedCarouselSlides} />
 
       {/* Open Admissions & Scholarships Highlight (hidden completely when empty) */}
       {featuredAnnouncements.length > 0 && (
@@ -523,6 +579,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                       src={item.imageUrl}
                       alt={item.title}
                       loading="lazy"
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
                   </div>

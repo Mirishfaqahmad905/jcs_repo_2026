@@ -41,8 +41,8 @@ app.use(
     }
   })
 );
-app.use(express.json({ limit: '7mb' }));
-app.use(express.urlencoded({ extended: true, limit: '7mb' }));
+app.use(express.json({ limit: '12mb' }));
+app.use(express.urlencoded({ extended: true, limit: '12mb' }));
 
 // Return clean JSON error on malformed or oversized JSON bodies
 app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {

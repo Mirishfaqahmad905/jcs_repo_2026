@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { readCollection, writeCollection } from '../dataStore.js';
+import { maybeAutoImportFacebookPhotos } from '../mediaImporter.js';
 import { validateInquiryPayload, asyncHandler } from '../validation.js';
 import type {
   Teacher,
@@ -115,14 +116,23 @@ const handleGetNotifications = asyncHandler(async (_req: Request, res: Response)
 router.get('/notifications', handleGetNotifications);
 router.get('/notices', handleGetNotifications);
 
+function sortByOrder<T extends { order?: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const ao = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+    const bo = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+    return ao - bo;
+  });
+}
+
 // GET /api/gallery
 router.get(
   '/gallery',
   asyncHandler(async (_req: Request, res: Response) => {
     setNoStore(res);
+    await maybeAutoImportFacebookPhotos().catch(() => {});
     const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
     const list = Array.isArray(gallery) && gallery.length > 0 ? gallery : DEFAULT_GALLERY;
-    const activeGallery = list.filter((g) => g.status !== 'hidden');
+    const activeGallery = sortByOrder(list.filter((g) => g.status !== 'hidden'));
     return res.json({ success: true, data: activeGallery });
   })
 );
@@ -132,9 +142,10 @@ router.get(
   '/carousel',
   asyncHandler(async (_req: Request, res: Response) => {
     setNoStore(res);
+    await maybeAutoImportFacebookPhotos().catch(() => {});
     const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
     const list = Array.isArray(slides) && slides.length > 0 ? slides : DEFAULT_CAROUSEL;
-    const activeSlides = list.filter((s) => s.status !== 'hidden');
+    const activeSlides = sortByOrder(list.filter((s) => s.status !== 'hidden'));
     return res.json({ success: true, data: activeSlides });
   })
 );

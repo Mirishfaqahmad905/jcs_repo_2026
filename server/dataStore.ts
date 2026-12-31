@@ -146,6 +146,13 @@ export function getBundledDefault<T>(filename: string, fallback: T): T {
     case 'announcements.json':
     case 'announcement-applications.json':
       return cloneValue(DEFAULT_INQUIRIES) as unknown as T;
+    case 'gallery-import-meta.json':
+      return {
+        lastAttemptAt: '',
+        lastStatus: 'never',
+        importedCount: 0,
+        skippedCount: 0
+      } as unknown as T;
     default:
       return cloneValue(fallback);
   }
@@ -589,14 +596,15 @@ export interface ImageUploadResult {
 }
 
 /**
- * Upload a validated image Buffer to Vercel Blob under jcs-uploads/<folder>/<timestamp>-<name>.
+ * Upload a validated image Buffer to Vercel Blob under jcs-uploads/<folder>/...
  * Never crashes when BLOB_READ_WRITE_TOKEN is absent (returns clean error so UI can fall back to URL).
  */
 export async function uploadImageToBlob(
-  folder: 'announcements' | 'applications',
+  folder: 'announcements' | 'applications' | 'gallery',
   safeFilename: string,
   buffer: Buffer,
-  contentType: string
+  contentType: string,
+  options?: { fixedPathname?: string; allowOverwrite?: boolean }
 ): Promise<ImageUploadResult> {
   if (!hasBlobToken()) {
     return {
@@ -608,14 +616,16 @@ export async function uploadImageToBlob(
 
   const token = process.env.BLOB_READ_WRITE_TOKEN!.trim();
   const cleanName = path.basename(safeFilename).replace(/[^a-zA-Z0-9._-]/g, '-');
-  const pathname = `jcs-uploads/${folder}/${Date.now()}-${cleanName}`;
+  const pathname = options?.fixedPathname
+    ? `jcs-uploads/${folder}/${path.basename(options.fixedPathname).replace(/[^a-zA-Z0-9._-]/g, '-')}`
+    : `jcs-uploads/${folder}/${Date.now()}-${cleanName}`;
 
   try {
     const client = await getBlobClient();
     const res = await client.put(pathname, buffer, {
       access: 'public',
       addRandomSuffix: false,
-      allowOverwrite: false,
+      allowOverwrite: Boolean(options?.allowOverwrite),
       contentType,
       token
     });

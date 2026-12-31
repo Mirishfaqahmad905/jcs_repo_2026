@@ -332,6 +332,19 @@ export function validateGalleryInput(
   const statusRaw = body.status !== undefined ? body.status : current?.status;
   const status: 'active' | 'hidden' = statusRaw === 'hidden' ? 'hidden' : 'active';
 
+  const orderRaw = body.order !== undefined ? Number(body.order) : current?.order;
+  const order =
+    orderRaw !== undefined && Number.isFinite(orderRaw) && orderRaw >= 0 && orderRaw <= 9999
+      ? Math.round(orderRaw)
+      : current?.order;
+
+  const source =
+    body.source !== undefined ? cleanString(body.source, 80) : current?.source;
+  const facebookPhotoId =
+    body.facebookPhotoId !== undefined
+      ? cleanString(body.facebookPhotoId, 80)
+      : current?.facebookPhotoId;
+
   return {
     ok: true,
     value: {
@@ -345,7 +358,15 @@ export function validateGalleryInput(
       date:
         body.date !== undefined
           ? cleanString(body.date, 30) || new Date().toISOString().split('T')[0]
-          : current?.date || new Date().toISOString().split('T')[0]
+          : current?.date || new Date().toISOString().split('T')[0],
+      ...(source ? { source } : {}),
+      ...(order !== undefined ? { order } : {}),
+      ...(facebookPhotoId ? { facebookPhotoId } : {}),
+      ...(body.addToCarousel !== undefined
+        ? { addToCarousel: Boolean(body.addToCarousel) }
+        : current?.addToCarousel !== undefined
+          ? { addToCarousel: current.addToCarousel }
+          : {})
     }
   };
 }
@@ -378,7 +399,16 @@ export function validateCarouselInput(
   const status: 'active' | 'hidden' = statusRaw === 'hidden' ? 'hidden' : 'active';
 
   const orderRaw = body.order !== undefined ? Number(body.order) : current?.order ?? defaultOrder;
-  const order = Number.isFinite(orderRaw) && orderRaw >= 0 && orderRaw <= 999 ? orderRaw : defaultOrder;
+  const order = Number.isFinite(orderRaw) && orderRaw >= 0 && orderRaw <= 9999 ? orderRaw : defaultOrder;
+
+  const source =
+    body.source !== undefined ? cleanString(body.source, 80) : current?.source;
+  const facebookPhotoId =
+    body.facebookPhotoId !== undefined
+      ? cleanString(body.facebookPhotoId, 80)
+      : current?.facebookPhotoId;
+  const galleryId =
+    body.galleryId !== undefined ? cleanString(body.galleryId, 80) : current?.galleryId;
 
   return {
     ok: true,
@@ -388,7 +418,10 @@ export function validateCarouselInput(
       imageUrl: rawUrl,
       badge: body.badge !== undefined ? cleanString(body.badge, 80) : current?.badge || 'Jamal College',
       status,
-      order
+      order,
+      ...(source ? { source } : {}),
+      ...(facebookPhotoId ? { facebookPhotoId } : {}),
+      ...(galleryId ? { galleryId } : {})
     }
   };
 }

@@ -532,7 +532,7 @@ export async function adminGetGallery(): Promise<GalleryItem[]> {
   try {
     const res = await fetch(`${API_BASE}/admin/gallery`, { headers: getAuthHeader(), cache: 'no-store' });
     const json = await safeJson(res);
-    if (res.ok && json?.success) return nonEmptyArray<GalleryItem>(json.data, DEFAULT_GALLERY);
+    if (res.ok && json?.success && Array.isArray(json.data)) return json.data as GalleryItem[];
   } catch {
     // Fallback below
   }
@@ -554,7 +554,7 @@ export async function adminAddGalleryItem(galleryData: Partial<GalleryItem>) {
 
 export async function adminUpdateGalleryItem(id: string, galleryData: Partial<GalleryItem>) {
   try {
-    const res = await fetch(`${API_BASE}/admin/gallery/${id}`, {
+    const res = await fetch(`${API_BASE}/admin/gallery/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
       body: JSON.stringify(galleryData)
@@ -567,11 +567,89 @@ export async function adminUpdateGalleryItem(id: string, galleryData: Partial<Ga
 
 export async function adminDeleteGalleryItem(id: string) {
   try {
-    const res = await fetch(`${API_BASE}/admin/gallery/${id}`, {
+    const res = await fetch(`${API_BASE}/admin/gallery/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: getAuthHeader()
     });
     return (await safeJson(res)) ?? { success: false, message: 'Failed to delete gallery item.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminImportFacebookGallery(): Promise<{
+  success: boolean;
+  blocked?: boolean;
+  imported?: number;
+  skipped?: number;
+  discovered?: number;
+  total?: number;
+  errors?: string[];
+  message?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/gallery/import-facebook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() }
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Facebook import failed.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminImportGalleryFromUrl(payload: {
+  url: string;
+  title?: string;
+  description?: string;
+  category?: string;
+  addToCarousel?: boolean;
+}): Promise<{ success: boolean; message?: string; data?: GalleryItem; slide?: CarouselSlide }> {
+  try {
+    const res = await fetch(`${API_BASE}/admin/gallery/import-url`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload)
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to import photo from URL.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminUploadGalleryPhoto(
+  file: File,
+  meta: {
+    title?: string;
+    description?: string;
+    category?: string;
+    addToCarousel?: boolean;
+  }
+): Promise<{ success: boolean; message?: string; data?: GalleryItem; slide?: CarouselSlide }> {
+  try {
+    const filePayload = await fileToBase64Payload(file);
+    const res = await fetch(`${API_BASE}/admin/gallery/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify({
+        ...filePayload,
+        ...meta
+      })
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to upload photo.' };
+  } catch {
+    return { success: false, message: 'Could not read or upload the selected image file.' };
+  }
+}
+
+export async function adminReorderGallery(orderedIds: string[]) {
+  try {
+    const res = await fetch(`${API_BASE}/admin/gallery/reorder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify({ orderedIds })
+    });
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to save gallery order.' };
   } catch {
     return { success: false, message: 'Unable to reach the server.' };
   }
@@ -608,7 +686,7 @@ export async function adminUpdateSettings(settingsData: Partial<CollegeSettings>
 
 export async function fetchCarousel(): Promise<CarouselSlide[]> {
   try {
-    const res = await fetch(`${API_BASE}/carousel`);
+    const res = await fetch(`${API_BASE}/carousel`, { cache: 'no-store' });
     const json = await safeJson(res);
     if (res.ok && json?.success) {
       return nonEmptyArray<CarouselSlide>(json.data, DEFAULT_CAROUSEL);

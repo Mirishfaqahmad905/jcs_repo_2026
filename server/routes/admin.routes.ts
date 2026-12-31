@@ -21,6 +21,11 @@ import type { AdminConfig } from '../defaultAdmin.js';
 import { requireAdminAuth } from '../middleware/auth.middleware.js';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import {
+  importPhotosFromFacebook,
+  importPhotoFromUrl,
+  uploadGalleryPhotoBuffer
+} from '../mediaImporter.js';
+import {
   asyncHandler,
   cleanString,
   isPlainObject,
@@ -434,12 +439,121 @@ router.delete('/notices/:id', deleteNotification);
    GALLERY MANAGEMENT
    ========================================================================== */
 
+function sortGalleryByOrder(items: GalleryItem[]): GalleryItem[] {
+  return [...items].sort((a, b) => {
+    const ao = typeof a.order === 'number' && Number.isFinite(a.order) ? a.order : Number.MAX_SAFE_INTEGER;
+    const bo = typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : Number.MAX_SAFE_INTEGER;
+    return ao - bo;
+  });
+}
+
 router.get(
   '/gallery',
   asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
     setNoStore(res);
     const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
-    return res.json({ success: true, data: Array.isArray(gallery) ? gallery : [] });
+    const list = Array.isArray(gallery) ? sortGalleryByOrder(gallery) : [];
+    return res.json({ success: true, data: list });
+  })
+);
+
+router.post(
+  '/gallery/import-facebook',
+  asyncHandler(async (_req: AuthenticatedRequest, res: Response) => {
+    const result = await importPhotosFromFacebook({ force: true });
+    return res.status(200).json({
+      success: result.ok,
+      blocked: result.blocked,
+      imported: result.imported,
+      skipped: result.skipped,
+      discovered: result.discovered,
+      total: result.total,
+      errors: result.errors,
+      message: result.message
+    });
+  })
+);
+
+router.post(
+  '/gallery/import-url',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    const result = await importPhotoFromUrl({
+      url: body.url,
+      title: body.title,
+      description: body.description,
+      category: body.category,
+      addToCarousel: body.addToCarousel
+    });
+    return res.status(result.status).json({
+      success: result.ok,
+      message: result.message,
+      ...(result.data ? { data: result.data } : {}),
+      ...(result.slide ? { slide: result.slide } : {})
+    });
+  })
+);
+
+router.post(
+  '/gallery/upload',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    const result = await uploadGalleryPhotoBuffer({
+      filename: body.filename,
+      contentType: body.contentType,
+      dataBase64: body.dataBase64,
+      title: body.title,
+      description: body.description,
+      category: body.category,
+      addToCarousel: body.addToCarousel
+    });
+    return res.status(result.status).json({
+      success: result.ok,
+      message: result.message,
+      ...(result.data ? { data: result.data } : {}),
+      ...(result.slide ? { slide: result.slide } : {})
+    });
+  })
+);
+
+router.put(
+  '/gallery/reorder',
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const orderedIds = isPlainObject(req.body) && Array.isArray(req.body.orderedIds)
+      ? req.body.orderedIds.map((id) => String(id).trim()).filter(Boolean)
+      : null;
+
+    if (!orderedIds || orderedIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'orderedIds array is required.' });
+    }
+
+    const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
+    const list = Array.isArray(gallery) ? gallery : [];
+    const byId = new Map(list.map((item) => [String(item.id).trim(), item]));
+    const reordered: GalleryItem[] = [];
+    const seen = new Set<string>();
+
+    for (const id of orderedIds) {
+      const found = byId.get(id);
+      if (found && !seen.has(id)) {
+        reordered.push({ ...found, order: reordered.length + 1 });
+        seen.add(id);
+      }
+    }
+
+    for (const item of list) {
+      const id = String(item.id).trim();
+      if (!seen.has(id)) {
+        reordered.push({ ...item, order: reordered.length + 1 });
+      }
+    }
+
+    const saved = await writeCollection('gallery.json', reordered);
+    if (!saved.ok) {
+      return res.status(503).json({ success: false, message: saved.error || 'Failed to reorder gallery.' });
+    }
+
+    return res.json({ success: true, message: 'Gallery order saved.', data: reordered });
   })
 );
 
@@ -453,7 +567,12 @@ router.post(
 
     const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
     const list = Array.isArray(gallery) ? gallery : [];
-    const newItem: GalleryItem = { id: makeId('gal'), ...validated.value };
+    const maxOrder = list.reduce((m, g) => (typeof g.order === 'number' && g.order > m ? g.order : m), 0);
+    const newItem: GalleryItem = {
+      id: makeId('gal'),
+      ...validated.value,
+      order: validated.value.order ?? maxOrder + 1
+    };
 
     list.unshift(newItem);
     const saved = await writeCollection('gallery.json', list);
@@ -497,15 +616,33 @@ router.delete(
     const targetId = String(req.params.id).trim();
     const gallery = await readCollection<GalleryItem[]>('gallery.json', DEFAULT_GALLERY);
     const list = Array.isArray(gallery) ? gallery : [];
+    const targetItem = list.find((g) => String(g.id).trim() === targetId);
     const filtered = list.filter((g) => String(g.id).trim() !== targetId);
 
-    if (filtered.length === list.length) {
+    if (!targetItem || filtered.length === list.length) {
       return res.status(404).json({ success: false, message: 'Gallery item not found.' });
     }
 
     const saved = await writeCollection('gallery.json', filtered);
     if (!saved.ok) {
       return res.status(503).json({ success: false, message: saved.error || 'Failed to delete gallery item.' });
+    }
+
+    // Remove linked slide from carousel if present so deleted photos disappear everywhere
+    try {
+      const slides = await readCollection<CarouselSlide[]>('carousel.json', DEFAULT_CAROUSEL);
+      if (Array.isArray(slides)) {
+        const nextSlides = slides.filter((s) => {
+          if (s.galleryId && String(s.galleryId).trim() === targetId) return false;
+          if (targetItem.facebookPhotoId && s.facebookPhotoId === targetItem.facebookPhotoId) return false;
+          return true;
+        });
+        if (nextSlides.length !== slides.length) {
+          await writeCollection('carousel.json', nextSlides);
+        }
+      }
+    } catch {
+      // Non-fatal carousel cleanup
     }
 
     return res.json({ success: true, message: 'Gallery item deleted successfully.' });
