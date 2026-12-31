@@ -14,9 +14,12 @@ import {
   AlertCircle,
   Send,
   Banknote,
-  Users
+  Users,
+  FileCheck2,
+  Trash2
 } from 'lucide-react';
-import { Announcement, AnnouncementType } from '../types';
+import { Announcement, AnnouncementType, DocumentRequirement } from '../types';
+import { formatBytes } from '../data/documentDefaults';
 import { applyToAnnouncement, fileToBase64Payload } from '../services/api';
 
 interface AnnouncementsPageProps {
@@ -37,6 +40,39 @@ function getDaysBadge(item: Announcement): string | null {
   return `${item.daysLeft} days left`;
 }
 
+function getAcceptAttribute(types: DocumentRequirement['acceptedTypes']): string {
+  const parts = new Set<string>();
+  for (const t of types) {
+    if (t === 'pdf') parts.add('.pdf,application/pdf');
+    if (t === 'jpg' || t === 'jpeg') parts.add('.jpg,.jpeg,image/jpeg');
+    if (t === 'png') parts.add('.png,image/png');
+  }
+  return Array.from(parts).join(',');
+}
+
+function validateClientFileForRequirement(file: File, req: DocumentRequirement): string | null {
+  const lower = file.name.toLowerCase();
+  const dotIdx = lower.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? lower.slice(dotIdx + 1) : '';
+  const allowed = new Set(req.acceptedTypes.map((t) => t.toLowerCase()));
+  const extOk =
+    allowed.has(ext) ||
+    (ext === 'jpg' && allowed.has('jpeg')) ||
+    (ext === 'jpeg' && allowed.has('jpg'));
+
+  if (!extOk) {
+    return `${req.label} only accepts: ${req.acceptedTypes.map((t) => t.toUpperCase()).join(', ')}.`;
+  }
+  if (file.size <= 0) {
+    return `Selected file for ${req.label} is empty.`;
+  }
+  const maxBytes = Math.min(10, Math.max(1, req.maxSizeMB || 5)) * 1024 * 1024;
+  if (file.size > maxBytes) {
+    return `${req.label} exceeds the ${req.maxSizeMB} MB limit (${formatBytes(file.size)} selected).`;
+  }
+  return null;
+}
+
 export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
   announcements,
   initialAnnouncementId = null
@@ -53,6 +89,14 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
   const [previousSchool, setPreviousSchool] = useState('');
   const [marksPercentage, setMarksPercentage] = useState('');
   const [message, setMessage] = useState('');
+
+  // Dynamic document uploads state keyed by requirementId
+  const [documentFiles, setDocumentFiles] = useState<Record<string, File>>({});
+  const [documentPreviews, setDocumentPreviews] = useState<Record<string, string>>({});
+  const [documentErrors, setDocumentErrors] = useState<Record<string, string>>({});
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+
+  // Fallback legacy photo state ONLY used when an announcement has 0 documentRequirements
   const [studentPhotoUrl, setStudentPhotoUrl] = useState('');
   const [studentPhotoFile, setStudentPhotoFile] = useState<File | null>(null);
   const [studentPhotoPreview, setStudentPhotoPreview] = useState<string | null>(null);
@@ -79,8 +123,13 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
       if (studentPhotoPreview && studentPhotoPreview.startsWith('blob:')) {
         URL.revokeObjectURL(studentPhotoPreview);
       }
+      for (const preview of Object.values(documentPreviews)) {
+        if (typeof preview === 'string' && preview.startsWith('blob:')) {
+          URL.revokeObjectURL(preview);
+        }
+      }
     };
-  }, [studentPhotoPreview]);
+  }, [studentPhotoPreview, documentPreviews]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -105,6 +154,18 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
     return { all: announcements.length, admission: admissions, scholarship: scholarships };
   }, [announcements]);
 
+  const clearAllDocumentSelections = () => {
+    for (const preview of Object.values(documentPreviews)) {
+      if (typeof preview === 'string' && preview.startsWith('blob:')) {
+        URL.revokeObjectURL(preview);
+      }
+    }
+    setDocumentFiles({});
+    setDocumentPreviews({});
+    setDocumentErrors({});
+    setUploadProgress(0);
+  };
+
   const resetForm = () => {
     setStudentName('');
     setFatherName('');
@@ -114,6 +175,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
     setPreviousSchool('');
     setMarksPercentage('');
     setMessage('');
+    clearAllDocumentSelections();
     setStudentPhotoUrl('');
     setStudentPhotoFile(null);
     if (studentPhotoPreview && studentPhotoPreview.startsWith('blob:')) {
@@ -135,6 +197,62 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
     setFormError(null);
     setFormSuccess(null);
     setPhotoError(null);
+    setUploadProgress(0);
+  };
+
+  const handleDocumentFileSelect = (req: DocumentRequirement, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validationError = validateClientFileForRequirement(file, req);
+    if (validationError) {
+      setDocumentErrors((prev) => ({ ...prev, [req.id]: validationError }));
+      e.target.value = '';
+      return;
+    }
+
+    setDocumentErrors((prev) => {
+      const next = { ...prev };
+      delete next[req.id];
+      return next;
+    });
+
+    setDocumentFiles((prev) => ({ ...prev, [req.id]: file }));
+
+    const isImg = file.type.startsWith('image/') || /\.(?:jpe?g|png)$/i.test(file.name);
+    setDocumentPreviews((prev) => {
+      if (prev[req.id] && prev[req.id].startsWith('blob:')) {
+        URL.revokeObjectURL(prev[req.id]);
+      }
+      if (isImg) {
+        return { ...prev, [req.id]: URL.createObjectURL(file) };
+      }
+      const next = { ...prev };
+      delete next[req.id];
+      return next;
+    });
+    e.target.value = '';
+  };
+
+  const handleRemoveDocumentFile = (reqId: string) => {
+    setDocumentFiles((prev) => {
+      const next = { ...prev };
+      delete next[reqId];
+      return next;
+    });
+    setDocumentPreviews((prev) => {
+      if (prev[reqId] && prev[reqId].startsWith('blob:')) {
+        URL.revokeObjectURL(prev[reqId]);
+      }
+      const next = { ...prev };
+      delete next[reqId];
+      return next;
+    });
+    setDocumentErrors((prev) => {
+      const next = { ...prev };
+      delete next[reqId];
+      return next;
+    });
   };
 
   const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -171,6 +289,11 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
     setPhotoError(null);
   };
 
+  const targetRequirements: DocumentRequirement[] = useMemo(() => {
+    if (!applyTarget || !Array.isArray(applyTarget.documentRequirements)) return [];
+    return [...applyTarget.documentRequirements].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }, [applyTarget]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!applyTarget) return;
@@ -178,7 +301,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
     setFormSuccess(null);
 
     if (!studentName.trim() || !fatherName.trim() || !phone.trim() || !previousSchool.trim()) {
-      setFormError('Please fill in all required fields.');
+      setFormError('Please fill in all required student information fields.');
       return;
     }
 
@@ -188,32 +311,66 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
       return;
     }
 
+    // Validate required document uploads client-side
+    const missingMust: string[] = [];
+    const nextDocErrors: Record<string, string> = {};
+    for (const req of targetRequirements) {
+      const selected = documentFiles[req.id];
+      if (req.required && !selected) {
+        missingMust.push(req.label);
+        nextDocErrors[req.id] = `${req.label} is required before submitting.`;
+      } else if (selected) {
+        const err = validateClientFileForRequirement(selected, req);
+        if (err) {
+          nextDocErrors[req.id] = err;
+        }
+      }
+    }
+    if (Object.keys(nextDocErrors).length > 0) {
+      setDocumentErrors(nextDocErrors);
+      setFormError(
+        missingMust.length > 0
+          ? `Please upload all required (Must) documents: ${missingMust.join(', ')}.`
+          : 'Please fix the highlighted document upload error(s) before submitting.'
+      );
+      return;
+    }
+
     setSubmitting(true);
+    setUploadProgress(Object.keys(documentFiles).length > 0 ? 5 : 0);
     try {
       let studentPhoto:
         | { filename: string; contentType: string; dataBase64: string }
         | undefined;
-      if (studentPhotoFile) {
+      if (targetRequirements.length === 0 && studentPhotoFile) {
         studentPhoto = await fileToBase64Payload(studentPhotoFile);
       }
 
-      const res = await applyToAnnouncement(applyTarget.id, {
-        studentName: studentName.trim(),
-        fatherName: fatherName.trim(),
-        phone: phone.trim(),
-        email: email.trim() || undefined,
-        program,
-        previousSchool: previousSchool.trim(),
-        marksPercentage: marksNum,
-        message: message.trim() || undefined,
-        studentPhotoUrl: !studentPhoto && studentPhotoUrl.trim() ? studentPhotoUrl.trim() : undefined,
-        studentPhoto
-      });
+      const res = await applyToAnnouncement(
+        applyTarget.id,
+        {
+          studentName: studentName.trim(),
+          fatherName: fatherName.trim(),
+          phone: phone.trim(),
+          email: email.trim() || undefined,
+          program,
+          previousSchool: previousSchool.trim(),
+          marksPercentage: marksNum,
+          message: message.trim() || undefined,
+          studentPhotoUrl:
+            targetRequirements.length === 0 && !studentPhoto && studentPhotoUrl.trim()
+              ? studentPhotoUrl.trim()
+              : undefined,
+          studentPhoto
+        },
+        documentFiles,
+        (pct) => setUploadProgress(pct)
+      );
 
       if (res.success) {
         setFormSuccess(
           res.message ||
-            'Your application has been submitted successfully. The college office will review it and contact you.'
+            'Your application and documents have been submitted successfully. The college office will review them soon.'
         );
         setStudentName('');
         setFatherName('');
@@ -222,12 +379,13 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
         setPreviousSchool('');
         setMarksPercentage('');
         setMessage('');
+        clearAllDocumentSelections();
         handleClearPhoto();
       } else {
         setFormError(res.message || 'Could not submit your application. Please try again.');
       }
     } catch {
-      setFormError('Could not read the selected photo or reach the server. Please try again.');
+      setFormError('Could not read the selected file or reach the server. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -246,7 +404,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
             Admissions & Scholarship Announcements
           </h1>
           <p className="text-blue-100 text-sm sm:text-base max-w-2xl leading-relaxed opacity-90">
-            View current admission schedules, scholarship opportunities, eligibility requirements, and apply directly when applications are open.
+            View current admission schedules, scholarship opportunities, eligibility requirements, and apply directly with required documents when applications are open.
           </p>
         </div>
       </section>
@@ -296,6 +454,9 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
               const isOpen = item.isOpen !== false && item.status === 'open';
               const daysLabel = getDaysBadge(item);
               const isScholarship = item.type === 'scholarship';
+              const itemDocs = Array.isArray(item.documentRequirements)
+                ? [...item.documentRequirements].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+                : [];
 
               return (
                 <article
@@ -394,7 +555,7 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
                       </div>
 
                       {/* Eligibility & Required Documents */}
-                      {(item.eligibility || item.requiredDocuments) && (
+                      {(item.eligibility || item.requiredDocuments || itemDocs.length > 0) && (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
                           {item.eligibility && (
                             <div className="bg-blue-50/60 border border-blue-100 rounded-xl p-4 space-y-1.5">
@@ -408,15 +569,35 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
                             </div>
                           )}
 
-                          {item.requiredDocuments && (
-                            <div className="bg-amber-50/60 border border-amber-100 rounded-xl p-4 space-y-1.5">
+                          {(item.requiredDocuments || itemDocs.length > 0) && (
+                            <div className="bg-amber-50/60 border border-amber-100 rounded-xl p-4 space-y-2">
                               <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
                                 <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>Required Documents</span>
                               </h3>
-                              <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
-                                {item.requiredDocuments}
-                              </p>
+                              {itemDocs.length > 0 && (
+                                <ul className="space-y-1 text-xs text-slate-800">
+                                  {itemDocs.map((doc) => (
+                                    <li key={doc.id} className="flex items-center justify-between gap-2">
+                                      <span className="font-semibold">{doc.label}</span>
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                          doc.required
+                                            ? 'bg-rose-100 text-rose-800'
+                                            : 'bg-slate-200 text-slate-700'
+                                        }`}
+                                      >
+                                        {doc.required ? 'Must' : 'Optional'}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                              {item.requiredDocuments && (
+                                <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed pt-1 border-t border-amber-200/70">
+                                  {item.requiredDocuments}
+                                </p>
+                              )}
                             </div>
                           )}
                         </div>
@@ -651,58 +832,190 @@ export const AnnouncementsPage: React.FC<AnnouncementsPageProps> = ({
                     />
                   </div>
 
-                  {/* Optional Student Photo */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-bold text-slate-800">Student Photo (Optional)</p>
-                        <p className="text-[11px] text-slate-500">
-                          Upload PNG, JPG, or WEBP (max 2 MB) or paste an image URL below.
-                        </p>
+                  {/* Dynamic Required / Optional Document Uploads */}
+                  {targetRequirements.length > 0 ? (
+                    <div className="space-y-3 border-t border-slate-200 pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                          <FileCheck2 className="w-4 h-4 text-blue-800" aria-hidden="true" />
+                          <span>Documents Upload</span>
+                        </h3>
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          {targetRequirements.filter((r) => r.required).length} required ·{' '}
+                          {targetRequirements.filter((r) => !r.required).length} optional
+                        </span>
                       </div>
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer">
-                        <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Upload Photo</span>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          onChange={handlePhotoFileChange}
-                          className="sr-only"
-                        />
-                      </label>
+
+                      <div className="space-y-3">
+                        {targetRequirements.map((req) => {
+                          const selectedFile = documentFiles[req.id];
+                          const previewUrl = documentPreviews[req.id];
+                          const fieldErr = documentErrors[req.id];
+                          const formatsText = req.acceptedTypes.map((t) => t.toUpperCase()).join(', ');
+
+                          return (
+                            <div
+                              key={req.id}
+                              className={`rounded-xl border p-4 space-y-2.5 ${
+                                fieldErr
+                                  ? 'bg-rose-50/70 border-rose-300'
+                                  : selectedFile
+                                    ? 'bg-emerald-50/50 border-emerald-300'
+                                    : 'bg-slate-50 border-slate-200'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="space-y-0.5 flex-1 min-w-[200px]">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-bold text-slate-900">
+                                      {req.label}
+                                    </span>
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                                        req.required
+                                          ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                          : 'bg-slate-200 text-slate-700'
+                                      }`}
+                                    >
+                                      {req.required ? 'Must' : 'Optional'}
+                                    </span>
+                                  </div>
+                                  {req.helpText && (
+                                    <p className="text-xs text-slate-600">{req.helpText}</p>
+                                  )}
+                                  <p className="text-[11px] text-slate-500 font-medium">
+                                    Accepted: {formatsText} · Max {req.maxSizeMB} MB
+                                  </p>
+                                </div>
+
+                                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer shrink-0">
+                                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                                  <span>{selectedFile ? 'Replace File' : 'Choose File'}</span>
+                                  <input
+                                    type="file"
+                                    accept={getAcceptAttribute(req.acceptedTypes)}
+                                    disabled={submitting}
+                                    onChange={(e) => handleDocumentFileSelect(req, e)}
+                                    className="sr-only"
+                                  />
+                                </label>
+                              </div>
+
+                              {selectedFile && (
+                                <div className="flex items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-2.5">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    {previewUrl ? (
+                                      <img
+                                        src={previewUrl}
+                                        alt={`${req.label} preview`}
+                                        className="w-11 h-11 rounded object-cover border border-slate-200 shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="w-11 h-11 rounded bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0">
+                                        <FileText className="w-5 h-5" aria-hidden="true" />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-bold text-slate-900 truncate">
+                                        {selectedFile.name}
+                                      </p>
+                                      <p className="text-[11px] text-emerald-700 font-semibold">
+                                        {formatBytes(selectedFile.size)} ·{' '}
+                                        {submitting ? `Uploading (${uploadProgress}%)` : 'Ready to upload'}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveDocumentFile(req.id)}
+                                    disabled={submitting}
+                                    className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 shrink-0"
+                                    aria-label={`Remove ${req.label}`}
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              )}
+
+                              {fieldErr && (
+                                <p className="text-xs font-semibold text-rose-700 flex items-center gap-1">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                  <span>{fieldErr}</span>
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-
-                    {photoError && (
-                      <p className="text-xs font-semibold text-rose-700">{photoError}</p>
-                    )}
-
-                    {(studentPhotoPreview || studentPhotoUrl.trim()) && (
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={studentPhotoPreview || studentPhotoUrl.trim()}
-                          alt="Student photo preview"
-                          className="w-16 h-16 rounded-xl object-cover border border-slate-300 bg-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleClearPhoto}
-                          className="text-xs font-bold text-rose-700 hover:text-rose-900 underline"
-                        >
-                          Remove photo
-                        </button>
+                  ) : (
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-slate-800">Student Photo (Optional)</p>
+                          <p className="text-[11px] text-slate-500">
+                            Upload PNG, JPG, or WEBP (max 2 MB) or paste an image URL below.
+                          </p>
+                        </div>
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Upload Photo</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handlePhotoFileChange}
+                            className="sr-only"
+                          />
+                        </label>
                       </div>
-                    )}
 
-                    {!studentPhotoFile && (
-                      <input
-                        type="url"
-                        value={studentPhotoUrl}
-                        onChange={(e) => setStudentPhotoUrl(e.target.value)}
-                        placeholder="Or paste https:// photo URL (optional)"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                    )}
-                  </div>
+                      {photoError && (
+                        <p className="text-xs font-semibold text-rose-700">{photoError}</p>
+                      )}
+
+                      {(studentPhotoPreview || studentPhotoUrl.trim()) && (
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={studentPhotoPreview || studentPhotoUrl.trim()}
+                            alt="Student photo preview"
+                            className="w-16 h-16 rounded-xl object-cover border border-slate-300 bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleClearPhoto}
+                            className="text-xs font-bold text-rose-700 hover:text-rose-900 underline"
+                          >
+                            Remove photo
+                          </button>
+                        </div>
+                      )}
+
+                      {!studentPhotoFile && (
+                        <input
+                          type="url"
+                          value={studentPhotoUrl}
+                          onChange={(e) => setStudentPhotoUrl(e.target.value)}
+                          placeholder="Or paste https:// photo URL (optional)"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {submitting && uploadProgress > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs font-bold text-blue-900">
+                        <span>Uploading documents securely...</span>
+                        <span>{uploadProgress}%</span>
+                      </div>
+                      <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                        <div
+                          className="bg-blue-700 h-2 transition-all duration-200"
+                          style={{ width: `${uploadProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <label htmlFor="app-message" className="block text-xs font-bold text-slate-700 mb-1">

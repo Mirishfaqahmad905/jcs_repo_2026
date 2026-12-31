@@ -1005,25 +1005,90 @@ export async function fetchAnnouncementById(id: string): Promise<Announcement | 
   return null;
 }
 
+export interface ApplyToAnnouncementPayload {
+  studentName: string;
+  fatherName: string;
+  phone: string;
+  email?: string;
+  program: string;
+  previousSchool: string;
+  marksPercentage: string | number;
+  message?: string;
+  studentPhotoUrl?: string;
+  studentPhoto?: {
+    filename: string;
+    contentType: string;
+    dataBase64: string;
+  };
+}
+
 export async function applyToAnnouncement(
   id: string,
-  payload: {
-    studentName: string;
-    fatherName: string;
-    phone: string;
-    email?: string;
-    program: string;
-    previousSchool: string;
-    marksPercentage: string | number;
-    message?: string;
-    studentPhotoUrl?: string;
-    studentPhoto?: {
-      filename: string;
-      contentType: string;
-      dataBase64: string;
-    };
-  }
+  payload: ApplyToAnnouncementPayload,
+  documentFiles?: Record<string, File>,
+  onUploadProgress?: (percent: number) => void
 ): Promise<{ success: boolean; message?: string; data?: AnnouncementApplication }> {
+  const fileEntries = documentFiles
+    ? Object.entries(documentFiles).filter(([, f]) => f instanceof File)
+    : [];
+
+  if (fileEntries.length > 0 && typeof XMLHttpRequest !== 'undefined') {
+    const formData = new FormData();
+    formData.append('studentName', payload.studentName);
+    formData.append('fatherName', payload.fatherName);
+    formData.append('phone', payload.phone);
+    if (payload.email) formData.append('email', payload.email);
+    formData.append('program', payload.program);
+    formData.append('previousSchool', payload.previousSchool);
+    formData.append('marksPercentage', String(payload.marksPercentage));
+    if (payload.message) formData.append('message', payload.message);
+    if (payload.studentPhotoUrl) formData.append('studentPhotoUrl', payload.studentPhotoUrl);
+
+    for (const [reqId, file] of fileEntries) {
+      formData.append(reqId, file, file.name);
+    }
+
+    return await new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}/announcements/${encodeURIComponent(id)}/apply`, true);
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0 && onUploadProgress) {
+          onUploadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        if (onUploadProgress) onUploadProgress(100);
+        try {
+          const parsed = JSON.parse(xhr.responseText);
+          if (parsed && typeof parsed === 'object') {
+            resolve(parsed);
+            return;
+          }
+        } catch {
+          // ignore parse error
+        }
+        resolve({
+          success: false,
+          message:
+            xhr.status === 413
+              ? 'Uploaded files exceed the allowed size limit.'
+              : 'Unable to submit application right now. Please try again.'
+        });
+      };
+
+      xhr.onerror = () => {
+        resolve({
+          success: false,
+          message: 'Unable to reach the server. Please check your connection and try again.'
+        });
+      };
+
+      xhr.send(formData);
+    });
+  }
+
   try {
     const res = await fetch(`${API_BASE}/announcements/${encodeURIComponent(id)}/apply`, {
       method: 'POST',
@@ -1167,6 +1232,89 @@ export async function adminUpdateApplicationStatus(
     return (await safeJson(res)) ?? { success: false, message: 'Failed to update application status.' };
   } catch {
     return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminUpdateDocumentStatus(
+  applicationId: string,
+  documentId: string,
+  status: 'pending' | 'verified' | 'missing' | 'rejected'
+) {
+  try {
+    const res = await fetch(
+      `${API_BASE}/admin/applications/${encodeURIComponent(applicationId)}/documents/${encodeURIComponent(documentId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify({ status })
+      }
+    );
+    return (await safeJson(res)) ?? { success: false, message: 'Failed to update document status.' };
+  } catch {
+    return { success: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminFetchApplicationDocumentBlob(
+  applicationId: string,
+  documentId: string,
+  mode: 'preview' | 'download'
+): Promise<{ ok: true; blob: Blob; contentType: string } | { ok: false; message: string }> {
+  try {
+    const res = await fetch(
+      `${API_BASE}/admin/applications/${encodeURIComponent(applicationId)}/documents/${encodeURIComponent(documentId)}/${mode}`,
+      {
+        headers: getAuthHeader(),
+        cache: 'no-store'
+      }
+    );
+    if (!res.ok) {
+      const json = await safeJson(res);
+      return { ok: false, message: json?.message || 'Could not load document.' };
+    }
+    const blob = await res.blob();
+    return {
+      ok: true,
+      blob,
+      contentType: res.headers.get('Content-Type') || blob.type || 'application/octet-stream'
+    };
+  } catch {
+    return { ok: false, message: 'Unable to reach the server.' };
+  }
+}
+
+export async function adminDownloadApplicationsCsv(filters?: {
+  announcementId?: string;
+  status?: AnnouncementApplicationStatus | '';
+  q?: string;
+}): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const qs = new URLSearchParams();
+    if (filters?.announcementId) qs.set('announcementId', filters.announcementId);
+    if (filters?.status) qs.set('status', filters.status);
+    if (filters?.q && filters.q.trim()) qs.set('q', filters.q.trim());
+    const query = qs.toString();
+
+    const res = await fetch(
+      `${API_BASE}/admin/announcement-applications/export.csv${query ? `?${query}` : ''}`,
+      { headers: getAuthHeader(), cache: 'no-store' }
+    );
+    if (!res.ok) {
+      const json = await safeJson(res);
+      return { ok: false, message: json?.message || 'Failed to export applications CSV.' };
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `jcs-applications-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Unable to export CSV right now.' };
   }
 }
 

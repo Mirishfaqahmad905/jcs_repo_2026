@@ -3,6 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import path from 'node:path';
 import cors from 'cors';
 import { initializeSeedData, isServerlessEnv, getStorageMode } from './server/dataStore.js';
+import { getDocumentStorageMode } from './server/documentStorage.js';
 import { getFacebookImportStatus } from './server/mediaImporter.js';
 import authRoutes from './server/routes/auth.routes.js';
 import publicRoutes from './server/routes/public.routes.js';
@@ -68,6 +69,7 @@ app.get('/api/health', async (_req: Request, res: Response) => {
     status: 'ok',
     college: 'Jamal College of Sciences, Mayar',
     storage: getStorageMode(),
+    documentStorage: getDocumentStorageMode(),
     facebookImport
   });
 });

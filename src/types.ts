@@ -214,6 +214,41 @@ export interface InquiryItem {
 
 export type AnnouncementType = 'admission' | 'scholarship';
 export type AnnouncementStatus = 'open' | 'closed';
+export type AcceptedDocumentType = 'pdf' | 'jpg' | 'jpeg' | 'png';
+export type ApplicationDocumentStatus = 'pending' | 'verified' | 'missing' | 'rejected';
+
+export interface DocumentRequirement {
+  id: string;
+  label: string;
+  required: boolean;
+  acceptedTypes: AcceptedDocumentType[];
+  maxSizeMB: number;
+  helpText: string;
+  order: number;
+}
+
+export interface ApplicationDocumentMetadata {
+  id: string;
+  applicationId: string;
+  announcementId: string;
+  studentName: string;
+  requirementId: string;
+  documentType: string;
+  label: string;
+  originalFileName: string;
+  storedFileName: string;
+  pathname?: string;
+  gridFsId?: string;
+  storageBackend: 'mongodb' | 'blob' | 'local';
+  mimeType: string;
+  sizeBefore: number;
+  sizeAfter: number;
+  compressionRatio: number;
+  compressionMethod: 'sharp-jpeg' | 'sharp-webp' | 'sharp-png' | 'pdf-lib' | 'original';
+  compressionSkipped?: string;
+  uploadDate: string;
+  status: ApplicationDocumentStatus;
+}
 
 export interface Announcement {
   id: string;
@@ -225,6 +260,7 @@ export interface Announcement {
   lastDate: string;
   eligibility: string;
   requiredDocuments: string;
+  documentRequirements?: DocumentRequirement[];
   amount: string;
   applyLink: string;
   useBuiltInForm: boolean;
@@ -254,6 +290,7 @@ export interface AnnouncementApplication {
   marksPercentage: string;
   message: string;
   studentPhotoUrl: string;
+  documents?: ApplicationDocumentMetadata[];
   status: AnnouncementApplicationStatus;
   createdAt: string;
   updatedAt?: string;
